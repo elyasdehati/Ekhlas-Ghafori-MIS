@@ -1,6 +1,6 @@
 <aside class="sidebar" id="sidebar" aria-label="ناوبری اصلی">
     <div class="sidebar-brand">
-      <a href="index.html" class="brand">
+      <a href="{{ route('dashboard') }}" class="brand">
         <span class="brand-logo"><i class="bi bi-bag-heart-fill"></i></span>
         <span class="brand-text"><strong>بازاریو</strong><span>مدیریت فروشگاه</span></span>
       </a>
@@ -11,7 +11,7 @@
 
     <nav class="sidebar-nav">
       <div class="nav-section"><span>نمای کلی</span></div>
-      <a class="nav-link" href="index.html" data-nav="dashboard">
+      <a class="nav-link" href="{{ route('dashboard') }}" data-nav="dashboard">
         <span class="nav-icon"><i class="bi bi-grid-1x2-fill"></i></span>
         <span class="nav-label">داشبورد</span>
       </a>
@@ -36,7 +36,7 @@
         <span class="nav-icon"><i class="bi bi-plus-square-dotted"></i></span>
         <span class="nav-label">افزودن محصول</span>
       </a>
-      <a class="nav-link" href="settings.html" data-nav="settings">
+      <a class="nav-link" href="{{ route('profile.edit') }}" data-nav="settings">
         <span class="nav-icon"><i class="bi bi-sliders2"></i></span>
         <span class="nav-label">تنظیمات</span>
       </a>

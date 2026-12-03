@@ -832,6 +832,11 @@ html[data-bs-theme="dark"] .cur-usd { color: #34d399; }
 .profile-meta small { font-size: 0.65rem; color: var(--muted); margin-top: 0.12rem; }
 .profile-btn > i { font-size: 0.55rem; color: var(--muted); margin-inline-start: 0.1rem; }
 .profile-menu { width: 252px; }
+.profile-dropdown .profile-menu.show { animation: profileDropdownIn 0.2s var(--ease); }
+@keyframes profileDropdownIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 .profile-menu-head { display: flex; align-items: center; gap: 0.7rem; padding: 0.65rem 0.6rem 0.8rem; border-bottom: 1px solid var(--border); margin-bottom: 0.35rem; }
 .profile-menu-head strong { display: block; font-size: 0.82rem; }
 .profile-menu-head small { display: block; font-size: 0.68rem; color: var(--muted); margin-top: 0.12rem; }

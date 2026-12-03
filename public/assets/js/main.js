@@ -354,7 +354,8 @@
     if (window.bootstrap && modalEl) {
       window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
     } else if (window.confirm("از بازاریو خارج می‌شوید؟")) {
-      window.location.href = "login.html";
+      var logoutForm = qs("#userLogoutForm");
+      if (logoutForm) logoutForm.submit();
     }
   });
 
@@ -363,7 +364,8 @@
     logoutConfirm.addEventListener("click", function () {
       logoutConfirm.disabled = true;
       logoutConfirm.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>در حال خروج…';
-      window.setTimeout(function () { window.location.href = "login.html"; }, 700);
+      var logoutForm = qs("#userLogoutForm");
+      if (logoutForm) logoutForm.submit();
     });
   }
 

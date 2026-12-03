@@ -4,11 +4,11 @@
         <i class="bi bi-layout-sidebar-inset-reverse"></i>
     </button>
     <div class="page-heading">
-        <h1>داشبورد</h1>
+        <h1 data-page-title>@yield('page-title', 'داشبورد')</h1>
         <nav class="breadcrumb-trail" aria-label="مسیر صفحه">
-        <a href="index.html">خانه</a>
+        <a href="{{ route('dashboard') }}">خانه</a>
         <i class="bi bi-chevron-left"></i>
-        <span>داشبورد</span>
+        <span data-breadcrumb-current>@yield('page-title', 'داشبورد')</span>
         </nav>
     </div>
     </div>
@@ -110,23 +110,29 @@
         </div>
     </div>
 
+    @php
+        $headerUser = auth()->user();
+        $headerInitials = mb_substr($headerUser->name ?? '', 0, 1).mb_substr($headerUser->lastname ?? '', 0, 1);
+        $headerPhotoStyle = $headerUser->photo ? "background-image:url('".\Illuminate\Support\Facades\Storage::disk('public')->url($headerUser->photo)."');background-size:cover;background-position:center;color:transparent;" : '';
+    @endphp
     <div class="dropdown profile-dropdown">
         <button class="profile-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="منوی حساب">
-        <span class="avatar avatar-gradient">ار</span>
-        <span class="profile-meta"><strong>احمد رحیمی</strong><small>مالک فروشگاه</small></span>
+        <span class="avatar avatar-gradient" style="{{ $headerPhotoStyle }}">{{ $headerInitials }}</span>
+        <span class="profile-meta"><strong>{{ trim(($headerUser->name ?? '').' '.($headerUser->lastname ?? '')) }}</strong><small>{{ $headerUser->email }}</small></span>
         <i class="bi bi-chevron-down"></i>
         </button>
         <div class="dropdown-menu dropdown-menu-end profile-menu">
         <div class="profile-menu-head">
-            <span class="avatar avatar-gradient avatar-lg">ار</span>
-            <div><strong>احمد رحیمی</strong><small>ahmad@bazario.af</small></div>
+            <span class="avatar avatar-gradient avatar-lg" style="{{ $headerPhotoStyle }}">{{ $headerInitials }}</span>
+            <div><strong>{{ trim(($headerUser->name ?? '').' '.($headerUser->lastname ?? '')) }}</strong><small>{{ $headerUser->email }}</small></div>
         </div>
-        <a class="dropdown-item" href="settings.html"><i class="bi bi-person"></i> پروفایل من</a>
-        <a class="dropdown-item" href="settings.html"><i class="bi bi-gear"></i> تنظیمات</a>
+        <a class="dropdown-item" href="{{ route('profile.edit') }}"><i class="bi bi-person"></i> پروفایل من</a>
+        <a class="dropdown-item" href="{{ route('profile.edit') }}"><i class="bi bi-gear"></i> تنظیمات</a>
         <a class="dropdown-item" href="tables.html"><i class="bi bi-receipt"></i> سفارش‌های من</a>
         <div class="dropdown-divider"></div>
         <button class="dropdown-item text-danger" type="button" data-logout><i class="bi bi-box-arrow-right"></i> خروج</button>
         </div>
     </div>
+    <form id="userLogoutForm" method="POST" action="{{ route('user.logout') }}" class="d-none">@csrf</form>
     </div>
 </header>

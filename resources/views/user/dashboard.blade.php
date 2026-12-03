@@ -23,7 +23,7 @@
     })();
   </script>
 </head>
-<body data-page="dashboard">
+<body data-page="@yield('page-key', 'dashboard')">
     <a class="skip-link" href="#main-content">پرش به محتوا</a>
 
     <!-- ================= Sidebar ================= -->
