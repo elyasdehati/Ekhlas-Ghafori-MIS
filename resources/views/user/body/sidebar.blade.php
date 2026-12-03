@@ -1,0 +1,57 @@
+<aside class="sidebar" id="sidebar" aria-label="ناوبری اصلی">
+    <div class="sidebar-brand">
+      <a href="index.html" class="brand">
+        <span class="brand-logo"><i class="bi bi-bag-heart-fill"></i></span>
+        <span class="brand-text"><strong>بازاریو</strong><span>مدیریت فروشگاه</span></span>
+      </a>
+      <button class="icon-btn sidebar-close d-lg-none" type="button" data-sidebar-close aria-label="بستن نوار کناری">
+        <i class="bi bi-x-lg"></i>
+      </button>
+    </div>
+
+    <nav class="sidebar-nav">
+      <div class="nav-section"><span>نمای کلی</span></div>
+      <a class="nav-link" href="index.html" data-nav="dashboard">
+        <span class="nav-icon"><i class="bi bi-grid-1x2-fill"></i></span>
+        <span class="nav-label">داشبورد</span>
+      </a>
+
+      <div class="nav-section"><span>فروشگاه</span></div>
+      <a class="nav-link" href="products.html" data-nav="products">
+        <span class="nav-icon"><i class="bi bi-box-seam"></i></span>
+        <span class="nav-label">محصولات</span>
+      </a>
+      <a class="nav-link" href="tables.html" data-nav="orders">
+        <span class="nav-icon"><i class="bi bi-receipt"></i></span>
+        <span class="nav-label">سفارش‌ها</span>
+        <span class="nav-badge">۶</span>
+      </a>
+      <a class="nav-link" href="tables.html#customers" data-nav="customers">
+        <span class="nav-icon"><i class="bi bi-people"></i></span>
+        <span class="nav-label">مشتریان</span>
+      </a>
+
+      <div class="nav-section"><span>مدیریت</span></div>
+      <a class="nav-link" href="forms.html" data-nav="forms">
+        <span class="nav-icon"><i class="bi bi-plus-square-dotted"></i></span>
+        <span class="nav-label">افزودن محصول</span>
+      </a>
+      <a class="nav-link" href="settings.html" data-nav="settings">
+        <span class="nav-icon"><i class="bi bi-sliders2"></i></span>
+        <span class="nav-label">تنظیمات</span>
+      </a>
+    </nav>
+
+    <div class="sidebar-promo">
+      <span class="promo-badge"><i class="bi bi-stars"></i> ویژه</span>
+      <h4>بینش‌های هوشمند را فعال کنید</h4>
+      <p>پیش‌بینی هوش مصنوعی، گزارش‌های پیشرفته و خروجی نامحدود.</p>
+      <button class="btn" type="button" data-upgrade>ارتقای اشتراک</button>
+    </div>
+
+    <div class="sidebar-foot">
+      <span class="sys-dot"></span>
+      <span class="foot-text">همه سیستم‌ها فعال</span>
+      <span class="ms-auto foot-text">نسخه ۲٫۴</span>
+    </div>
+</aside>
