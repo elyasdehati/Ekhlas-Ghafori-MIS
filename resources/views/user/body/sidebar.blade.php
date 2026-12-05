@@ -17,6 +17,12 @@
       </a>
 
       <div class="nav-section"><span>فروشگاه</span></div>
+
+      <a class="nav-link" href="{{ route('all.suppliers') }}" data-nav="suppliers">
+        <span class="nav-icon"><i class="bi bi-truck"></i></span>
+        <span class="nav-label">تامین کننده ها</span>
+      </a>
+
       <a class="nav-link" href="products.html" data-nav="products">
         <span class="nav-icon"><i class="bi bi-box-seam"></i></span>
         <span class="nav-label">محصولات</span>
