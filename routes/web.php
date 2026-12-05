@@ -25,6 +25,9 @@ Route::middleware('auth')->group(function () {
     // Supplier Controller
     Route::controller(SupplierController::class)->group(function () {
         Route::get('/all/supplier', 'AllSuppliers')->name('all.suppliers');
+        Route::post('/all/supplier', 'StoreSupplier')->name('suppliers.store');
+        Route::patch('/all/supplier/{supplierId}', 'UpdateSupplier')->name('suppliers.update');
+        Route::delete('/all/supplier/{supplierId}', 'DeleteSupplier')->name('suppliers.destroy');
     });
 
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
