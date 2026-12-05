@@ -23,7 +23,7 @@
         <span class="nav-label">تامین کننده ها</span>
       </a>
 
-      <a class="nav-link" href="products.html" data-nav="products">
+      <a class="nav-link" href="{{ route('all.product') }}" data-nav="products">
         <span class="nav-icon"><i class="bi bi-box-seam"></i></span>
         <span class="nav-label">محصولات</span>
       </a>

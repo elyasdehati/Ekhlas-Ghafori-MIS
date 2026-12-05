@@ -1,0 +1,98 @@
+<?php
+
+namespace App\Http\Controllers\backend;
+
+use App\Http\Controllers\Controller;
+use App\Models\Product;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+use Intervention\Image\Laravel\Facades\Image;
+
+class ProductController extends Controller
+{
+    public function AllProduct(){
+        return view('user.backend.product.index', [
+            'products' => Product::orderByDesc('created_at')->get(),
+            'categories' => Product::query()->whereNotNull('category')->where('category', '!=', '')->distinct()->orderBy('category')->pluck('category'),
+        ]);
+    }
+
+    public function StoreProduct(Request $request)
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'category' => ['nullable', 'string', 'max:255'],
+            'brand' => ['nullable', 'string', 'max:255'],
+            'barcode' => ['nullable', 'string', 'max:255', 'unique:products,barcode'],
+            'description' => ['nullable', 'string'],
+            'sell_price' => ['required', 'numeric', 'min:0'],
+            'sell_currency' => ['required', 'in:USD,AFN'],
+            'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+        ]);
+
+        if ($request->hasFile('image')) {
+            $imagePath = 'products/'.Str::uuid().'.jpg';
+            $processedImage = Image::decode($request->file('image'))
+                ->scaleDown(width: 1600, height: 1600)
+                ->encodeUsingFileExtension('jpg', quality: 85);
+
+            if (! Storage::disk('public')->put($imagePath, (string) $processedImage)) {
+                return back()->withErrors(['image' => 'ذخیرهٔ تصویر انجام نشد؛ دوباره تلاش کنید.'])->withInput();
+            }
+
+            $validated['image'] = $imagePath;
+        }
+
+        Product::create($validated);
+
+        return redirect()->route('all.product')->with('success', 'محصول با موفقیت افزوده شد.');
+    }
+
+    public function UpdateProduct(Request $request, $productId)
+    {
+        $product = Product::findOrFail($productId);
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'category' => ['nullable', 'string', 'max:255'],
+            'brand' => ['nullable', 'string', 'max:255'],
+            'barcode' => ['nullable', 'string', 'max:255', Rule::unique('products', 'barcode')->ignore($product->product_id, 'product_id')],
+            'description' => ['nullable', 'string'],
+            'sell_price' => ['required', 'numeric', 'min:0'],
+            'sell_currency' => ['required', 'in:USD,AFN'],
+            'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+        ]);
+
+        if ($request->hasFile('image')) {
+            $imagePath = 'products/'.Str::uuid().'.jpg';
+            $processedImage = Image::decode($request->file('image'))
+                ->scaleDown(width: 1600, height: 1600)
+                ->encodeUsingFileExtension('jpg', quality: 85);
+
+            if (! Storage::disk('public')->put($imagePath, (string) $processedImage)) {
+                return back()->withErrors(['image' => 'ذخیرهٔ تصویر انجام نشد؛ دوباره تلاش کنید.'])->withInput();
+            }
+
+            $previousImage = $product->image;
+            $validated['image'] = $imagePath;
+            $product->update($validated);
+            if ($previousImage) Storage::disk('public')->delete($previousImage);
+        } else {
+            $product->update($validated);
+        }
+
+        return redirect()->route('all.product')->with('success', 'محصول با موفقیت ویرایش شد.');
+    }
+
+    public function DeleteProduct($productId)
+    {
+        $product = Product::findOrFail($productId);
+        $imagePath = $product->image;
+        $product->delete();
+
+        if ($imagePath) Storage::disk('public')->delete($imagePath);
+
+        return redirect()->route('all.product')->with('success', 'محصول با موفقیت حذف شد.');
+    }
+}
