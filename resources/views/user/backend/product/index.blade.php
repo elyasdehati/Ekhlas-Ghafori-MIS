@@ -18,16 +18,16 @@
   html[data-bs-theme="dark"] .product-delete-alert .swal2-html-container { color: var(--text) !important; }
   .row[data-products-grid] { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 1.5rem; margin: 0; }
   .row[data-products-grid] > .product-item { display: flex; width: auto; max-width: none; min-width: 0; margin: 0 !important; padding: 0; }
-  [data-products-grid] .product-card { width: 100%; min-width: 0; height: 470px; min-height: 0; }
+  [data-products-grid] .product-card { width: 100%; min-width: 0; height: 440px; min-height: 0; }
   [data-products-grid] .product-media { height: 200px; min-height: 200px; max-height: 200px; flex: 0 0 200px; }
   [data-products-grid] .product-media .product-image { position: absolute; inset: 0; display: block; width: 100% !important; height: 100% !important; max-width: none; padding: 0; object-fit: cover; z-index: 1; }
   [data-products-grid] .product-card-body { min-height: 0; flex: 1 1 auto; overflow: hidden; }
   [data-products-grid] .product-category { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   [data-products-grid] .product-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-height: 2.5em; }
   [data-products-grid] .product-rating { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
-  [data-products-grid] .product-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; min-height: 3.9em; }
+  [data-products-grid] .product-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-height: 2.6em; }
   @media (max-width: 575.98px) {
-    [data-products-grid] .product-card { height: 450px; }
+    [data-products-grid] .product-card { height: 420px; }
     [data-products-grid] .product-media { height: 190px; min-height: 190px; max-height: 190px; flex-basis: 190px; }
   }
 </style>
@@ -65,7 +65,7 @@
 
   <div class="row g-4" data-products-grid>
     @forelse($products as $product)
-      <div class="col-11 col-sm-5 col-lg-5 col-xl-4 col-xxl-3 product-item mx-auto" data-product-category="{{ $product->category }}" data-product-name="{{ $product->name }}">
+      <div class="col-11 col-sm-5 col-lg-5 col-xl-4 col-xxl-3 product-item mx-auto" data-product-category="{{ $product->category }}" data-product-name="{{ $product->name }}" data-product-barcode="{{ $product->barcode }}">
         <article class="product-card" style="--accent:#6366f1">
           <div class="product-media">
             @if($product->image)
@@ -73,13 +73,12 @@
             @else
               <i class="bi bi-box-seam"></i>
             @endif
-            <span class="stock-badge stock-in">محصول</span>
+            <span class="stock-badge {{ $product->status === 'active' ? 'stock-in' : 'stock-out' }}">{{ $product->status === 'active' ? 'فعال' : 'غیرفعال' }}</span>
           </div>
           <div class="product-card-body">
             <span class="product-category">{{ $product->category ?: 'بدون دسته‌بندی' }}</span>
             <h3 class="product-title">{{ $product->name }}</h3>
-            @if($product->brand)<div class="product-rating"><i class="bi bi-tag"></i><span>{{ $product->brand }}</span></div>@endif
-            @if($product->description)<p class="product-description text-muted small mt-2 mb-0">{{ \Illuminate\Support\Str::limit($product->description, 90) }}</p>@endif
+            <div class="product-rating"><i class="bi bi-upc"></i><span><bdi dir="ltr">{{ $product->barcode ?: 'ثبت نشده' }}</bdi></span></div>
             <div class="product-price-row">
               <div class="product-price"><strong>{{ number_format((float) $product->sell_price, 2) }} {{ $product->sell_currency === 'USD' ? '$' : '؋' }}</strong></div>
               <span class="product-sold">آیدی: {{ $product->product_id }}</span>
@@ -91,6 +90,7 @@
               data-category="{{ $product->category }}" data-brand="{{ $product->brand }}"
               data-barcode="{{ $product->barcode }}" data-description="{{ $product->description }}"
               data-price="{{ $product->sell_price }}" data-currency="{{ $product->sell_currency }}"
+              data-status="{{ $product->status }}"
               data-image="{{ $product->image ? asset('storage/'.$product->image) : '' }}"
               data-created="{{ optional($product->created_at)->toIso8601String() }}"
               data-update-url="{{ route('products.update', $product->product_id) }}"
@@ -123,6 +123,7 @@
               <dt class="col-5 mb-2">بارکد</dt><dd class="col-7"><code class="product-barcode" id="infoProductBarcode" dir="ltr"></code></dd>
               <dt class="col-5 mb-2">قیمت فروش</dt><dd class="col-7" id="infoProductPrice"></dd>
               <dt class="col-5 mb-2">واحد پول</dt><dd class="col-7" id="infoProductCurrency"></dd>
+              <dt class="col-5 mb-2">وضعیت</dt><dd class="col-7" id="infoProductStatus"></dd>
               <dt class="col-5 mb-2">تاریخ ثبت</dt><dd class="col-7" id="infoProductCreated" dir="ltr"></dd>
               <dt class="col-12 mb-2">توضیحات</dt><dd class="col-12" id="infoProductDescription" style="white-space:pre-wrap"></dd>
             </dl>
@@ -156,7 +157,8 @@
             <div class="col-12 col-md-6"><label for="editProductBarcode" class="form-label">بارکد</label><input id="editProductBarcode" name="barcode" class="form-control" maxlength="255" dir="ltr"></div>
             <div class="col-12 col-md-6"><label for="editProductPrice" class="form-label">قیمت فروش *</label><input id="editProductPrice" name="sell_price" type="number" min="0" step="0.01" class="form-control" required></div>
             <div class="col-12 col-md-6"><label for="editProductCurrency" class="form-label">واحد پول</label><select id="editProductCurrency" name="sell_currency" class="form-select"><option value="AFN">افغانی</option><option value="USD">دلار</option></select></div>
-            <div class="col-12"><label for="editProductDescription" class="form-label">توضیحات</label><textarea id="editProductDescription" name="description" rows="3" class="form-control"></textarea></div>
+            <div class="col-12 col-md-6"><label for="editProductStatus" class="form-label">وضعیت</label><select id="editProductStatus" name="status" class="form-select" required><option value="active">فعال</option><option value="inactive">غیرفعال</option></select></div>
+            <div class="col-12 col-md-6"><label for="editProductDescription" class="form-label">توضیحات</label><textarea id="editProductDescription" name="description" rows="2" class="form-control"></textarea></div>
             <div class="col-12"><label for="editProductImage" class="form-label">تصویر جدید (اختیاری)</label><input id="editProductImage" name="image" type="file" class="form-control" accept="image/jpeg,image/png,image/webp" data-compress-image><div class="form-text" data-compress-feedback>تصاویر بزرگ پیش از ارسال کوچک‌سازی می‌شوند.</div></div>
           </div>
         </div>
@@ -182,9 +184,9 @@
             <div class="col-12 col-md-6"><label for="productBrand" class="form-label">برند</label><input id="productBrand" name="brand" class="form-control" value="{{ old('brand') }}" maxlength="255"></div>
             <div class="col-12 col-md-6"><label for="productBarcode" class="form-label">بارکد</label><input id="productBarcode" name="barcode" class="form-control" value="{{ old('barcode') }}" maxlength="255" dir="ltr"></div>
             <div class="col-12 col-md-6"><label for="productPrice" class="form-label">قیمت فروش <span class="text-danger">*</span></label><input id="productPrice" name="sell_price" type="number" min="0" step="0.01" class="form-control" value="{{ old('sell_price', 0) }}" required></div>
-            <div class="col-12 col-md-6"><label for="productPurchasePrice" class="form-label">قیمت خرید</label><input id="productPurchasePrice" type="number" class="form-control" placeholder="از جدول خرید" disabled aria-describedby="purchasePriceHelp"><div id="purchasePriceHelp" class="form-text">این فیلد فقط نمایشی است و همراه فرم ارسال نمی‌شود.</div></div>
             <div class="col-12 col-md-6"><label for="productCurrency" class="form-label">واحد پول</label><select id="productCurrency" name="sell_currency" class="form-select"><option value="AFN" @selected(old('sell_currency', 'AFN') === 'AFN')>افغانی</option><option value="USD" @selected(old('sell_currency') === 'USD')>دلار</option></select></div>
-            <div class="col-12"><label for="productDescription" class="form-label">توضیحات</label><textarea id="productDescription" name="description" rows="3" class="form-control">{{ old('description') }}</textarea></div>
+            <div class="col-12 col-md-6"><label for="productStatus" class="form-label">وضعیت</label><select id="productStatus" name="status" class="form-select" required><option value="active" @selected(old('status', 'active') === 'active')>فعال</option><option value="inactive" @selected(old('status') === 'inactive')>غیرفعال</option></select></div>
+            <div class="col-12 col-md-6"><label for="productDescription" class="form-label">توضیحات</label><textarea id="productDescription" name="description" rows="2" class="form-control">{{ old('description') }}</textarea></div>
             <div class="col-12"><label for="productImage" class="form-label">تصویر محصول</label><input id="productImage" name="image" type="file" class="form-control" accept="image/jpeg,image/png,image/webp" aria-describedby="productImageHelp" data-compress-image><div id="productImageHelp" class="form-text" data-compress-feedback>فرمت‌های مجاز: JPG، PNG و WEBP؛ تصاویر بزرگ پیش از ارسال کوچک‌سازی می‌شوند.</div></div>
           </div>
         </div>
@@ -217,6 +219,7 @@
         setText('infoProductDescription', selectedProduct.description);
         setText('infoProductPrice', Number(selectedProduct.price || 0).toLocaleString('fa-IR') + ' ' + (selectedProduct.currency === 'USD' ? '$' : '؋'));
         setText('infoProductCurrency', selectedProduct.currency === 'USD' ? 'دلار' : 'افغانی');
+        setText('infoProductStatus', selectedProduct.status === 'active' ? 'فعال' : 'غیرفعال');
         const createdAt = new Date(selectedProduct.created);
         let formattedCreatedAt = selectedProduct.created;
         if (!Number.isNaN(createdAt.getTime())) {
@@ -244,6 +247,7 @@
       document.getElementById('editProductBarcode').value = selectedProduct.barcode || '';
       document.getElementById('editProductPrice').value = selectedProduct.price || '0';
       document.getElementById('editProductCurrency').value = selectedProduct.currency || 'AFN';
+      document.getElementById('editProductStatus').value = selectedProduct.status || 'active';
       document.getElementById('editProductDescription').value = selectedProduct.description || '';
       document.getElementById('editProductImage').value = '';
       infoModal.addEventListener('hidden.bs.modal', function () { bootstrap.Modal.getOrCreateInstance(editModal).show(); }, { once: true });
@@ -319,12 +323,18 @@
     const empty = document.querySelector('[data-products-empty]');
     const grid = document.querySelector('[data-products-grid]');
     let category = 'all';
+    function normalizeSearch(value) {
+      return String(value || '').toLocaleLowerCase()
+        .replace(/[۰-۹]/g, function (digit) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)); })
+        .replace(/[٠-٩]/g, function (digit) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)); });
+    }
     function filterProducts() {
-      const query = (search.value || '').trim().toLocaleLowerCase();
+      const query = normalizeSearch(search.value).trim();
       let visible = 0;
       items.forEach(function (item) {
         const matchesCategory = category === 'all' || item.dataset.productCategory === category;
-        const matchesSearch = (item.dataset.productName + ' ' + item.dataset.productCategory).toLocaleLowerCase().includes(query);
+        const searchableText = normalizeSearch(item.dataset.productName + ' ' + item.dataset.productBarcode);
+        const matchesSearch = searchableText.includes(query);
         const show = matchesCategory && matchesSearch;
         item.classList.toggle('d-none', !show);
         if (show) visible++;

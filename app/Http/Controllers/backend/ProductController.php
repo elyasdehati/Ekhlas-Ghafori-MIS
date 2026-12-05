@@ -29,6 +29,7 @@ class ProductController extends Controller
             'description' => ['nullable', 'string'],
             'sell_price' => ['required', 'numeric', 'min:0'],
             'sell_currency' => ['required', 'in:USD,AFN'],
+            'status' => ['required', 'in:active,inactive'],
             'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
         ]);
 
@@ -61,6 +62,7 @@ class ProductController extends Controller
             'description' => ['nullable', 'string'],
             'sell_price' => ['required', 'numeric', 'min:0'],
             'sell_currency' => ['required', 'in:USD,AFN'],
+            'status' => ['required', 'in:active,inactive'],
             'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
         ]);
 

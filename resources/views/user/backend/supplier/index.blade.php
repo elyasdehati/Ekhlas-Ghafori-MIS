@@ -12,6 +12,9 @@
   .supplier-page .supplier-delete { color: #e11d48; background: rgba(244, 63, 94, .1); border-color: rgba(244, 63, 94, .2); }
   .supplier-page .supplier-delete:hover { color: #be123c; background: rgba(244, 63, 94, .18); }
   .supplier-toast { position: fixed; top: 1rem; right: 1rem; z-index: 1090; width: min(360px, calc(100vw - 2rem)); }
+  #addSupplierModal .modal-header, #editSupplierModal .modal-header { position: relative; }
+  #addSupplierModal .modal-header .btn-close, #editSupplierModal .modal-header .btn-close { position: absolute; top: 1.25rem; left: 1.25rem; margin: 0; }
+  #addSupplierModal .modal-title, #editSupplierModal .modal-title { padding-left: 2rem; }
   html[data-bs-theme="dark"] .supplier-delete-alert { background: var(--surface) !important; color: var(--text) !important; border: 1px solid var(--border); }
   html[data-bs-theme="dark"] .supplier-delete-alert .swal2-title,
   html[data-bs-theme="dark"] .supplier-delete-alert .swal2-html-container { color: var(--text) !important; }

@@ -21,6 +21,7 @@ return new class extends Migration
             $table->decimal('sell_price', 18, 2)->default(0);
             $table->enum('sell_currency', ['USD', 'AFN'])->default('AFN');
             $table->string('image')->nullable();
+            $table->enum('status', ['active', 'inactive'])->default('active');
             $table->timestamps();
         });
     }
