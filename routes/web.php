@@ -4,6 +4,7 @@ use App\Http\Controllers\UserController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\backend\SupplierController;
 use App\Http\Controllers\backend\ProductController;
+use App\Http\Controllers\backend\PurchaseController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -37,6 +38,15 @@ Route::middleware('auth')->group(function () {
         Route::post('/store/product', 'StoreProduct')->name('products.store');
         Route::patch('/update/product/{productId}', 'UpdateProduct')->name('products.update');
         Route::delete('/delete/product/{productId}', 'DeleteProduct')->name('products.destroy');
+    });
+
+    // Purchase Controller
+    Route::controller(PurchaseController::class)->group(function () {
+        Route::get('/all/purchase', 'AllPurchases')->name('all.purchases');
+        Route::post('/all/purchase', 'StorePurchase')->name('purchases.store');
+        Route::get('/all/purchase/{purchaseId}', 'ViewPurchase')->name('purchases.show');
+        Route::patch('/all/purchase/{purchaseId}', 'UpdatePurchase')->name('purchases.update');
+        Route::delete('/all/purchase/{purchaseId}', 'DeletePurchase')->name('purchases.destroy');
     });
 
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');

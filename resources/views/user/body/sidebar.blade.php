@@ -27,6 +27,11 @@
         <span class="nav-icon"><i class="bi bi-box-seam"></i></span>
         <span class="nav-label">محصولات</span>
       </a>
+
+      <a class="nav-link" href="{{ route('all.purchases') }}" data-nav="purchases">
+          <span class="nav-icon"><i class="bi bi-cart-check"></i></span>
+          <span class="nav-label">خریدها</span>
+      </a>
       <a class="nav-link" href="tables.html" data-nav="orders">
         <span class="nav-icon"><i class="bi bi-receipt"></i></span>
         <span class="nav-label">سفارش‌ها</span>
@@ -47,13 +52,6 @@
         <span class="nav-label">تنظیمات</span>
       </a>
     </nav>
-
-    <div class="sidebar-promo">
-      <span class="promo-badge"><i class="bi bi-stars"></i> ویژه</span>
-      <h4>بینش‌های هوشمند را فعال کنید</h4>
-      <p>پیش‌بینی هوش مصنوعی، گزارش‌های پیشرفته و خروجی نامحدود.</p>
-      <button class="btn" type="button" data-upgrade>ارتقای اشتراک</button>
-    </div>
 
     <div class="sidebar-foot">
       <span class="sys-dot"></span>
