@@ -5,6 +5,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\backend\SupplierController;
 use App\Http\Controllers\backend\ProductController;
 use App\Http\Controllers\backend\PurchaseController;
+use App\Http\Controllers\backend\WarehouseController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -47,6 +48,14 @@ Route::middleware('auth')->group(function () {
         Route::get('/all/purchase/{purchaseId}', 'ViewPurchase')->name('purchases.show');
         Route::patch('/all/purchase/{purchaseId}', 'UpdatePurchase')->name('purchases.update');
         Route::delete('/all/purchase/{purchaseId}', 'DeletePurchase')->name('purchases.destroy');
+    });
+
+    // Warehouse Controller
+    Route::controller(WarehouseController::class)->group(function () {
+        Route::get('/all/warehouses', 'AllWarehouses')->name('all.warehouses');
+        Route::post('/store/warehouse', 'StoreWarehouse')->name('warehouses.store');
+        Route::patch('/update/warehouse/{warehouseId}', 'UpdateWarehouse')->name('warehouses.update');
+        Route::delete('/delete/warehouse/{warehouseId}', 'DeleteWarehouse')->name('warehouses.destroy');
     });
 
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');

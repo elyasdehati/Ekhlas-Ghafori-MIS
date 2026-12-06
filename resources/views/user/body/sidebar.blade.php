@@ -32,11 +32,12 @@
           <span class="nav-icon"><i class="bi bi-cart-check"></i></span>
           <span class="nav-label">خریدها</span>
       </a>
-      <a class="nav-link" href="tables.html" data-nav="orders">
-        <span class="nav-icon"><i class="bi bi-receipt"></i></span>
-        <span class="nav-label">سفارش‌ها</span>
-        <span class="nav-badge">۶</span>
+
+      <a class="nav-link" href="{{ route('all.warehouses') }}" data-nav="warehouses">
+        <span class="nav-icon"><i class="bi bi-building"></i></span>
+        <span class="nav-label">گدام ها</span>
       </a>
+      
       <a class="nav-link" href="tables.html#customers" data-nav="customers">
         <span class="nav-icon"><i class="bi bi-people"></i></span>
         <span class="nav-label">مشتریان</span>
