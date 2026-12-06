@@ -7,6 +7,7 @@ use App\Http\Controllers\backend\ProductController;
 use App\Http\Controllers\backend\PurchaseController;
 use App\Http\Controllers\backend\WarehouseController;
 use App\Http\Controllers\backend\StockController;
+use App\Http\Controllers\backend\BranchController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -67,6 +68,15 @@ Route::middleware('auth')->group(function () {
         Route::patch('/update/stock-transfer/{transferId}', 'UpdateTransfer')->name('stock-transfers.update');
         Route::post('/cancel/stock-transfer/{transferId}', 'CancelTransfer')->name('stock-transfers.cancel');
         Route::delete('/delete/stock-transfer/{transferId}', 'DeleteCancelledTransfer')->name('stock-transfers.destroy');
+    });
+
+    // Branch Controller
+    Route::controller(BranchController::class)->group(function () {
+        Route::get('/all/branches', 'AllBranches')->name('all.branches');
+        Route::post('/store/branch', 'StoreBranch')->name('branches.store');
+        Route::get('/all/branches/{branchId}', 'ShowBranch')->name('branches.show');
+        Route::patch('/update/branch/{branchId}', 'UpdateBranch')->name('branches.update');
+        Route::delete('/delete/branch/{branchId}', 'DeleteBranch')->name('branches.destroy');
     });
 
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');

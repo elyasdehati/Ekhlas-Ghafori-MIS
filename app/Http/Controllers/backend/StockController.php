@@ -154,20 +154,81 @@ class StockController extends Controller
 
     public function UpdateTransfer(Request $request, int $transferId)
     {
-        $data = $request->validate([
-            'date' => ['required', 'date'],
-            'note' => ['nullable', 'string'],
-        ]);
+        $data = $this->validatedTransferChanges($request);
 
         DB::transaction(function () use ($transferId, $data) {
             $transfer = StockTransfer::where('transfer_id', $transferId)->lockForUpdate()->firstOrFail();
             if ($transfer->status !== 'completed') {
-                throw ValidationException::withMessages(['transfer' => 'فقط توضیحات و تاریخ انتقال تکمیل‌شده قابل ویرایش است.']);
+                throw ValidationException::withMessages(['transfer' => 'فقط انتقال تکمیل‌شده قابل ویرایش است.']);
             }
+
+            $productIds = [(int) $transfer->product_id, (int) $data['product_id']];
+            $this->lockProducts($productIds);
+
+            $locations = [
+                [(int) $transfer->product_id, $transfer->from_location_type, (int) $transfer->from_location_id],
+                [(int) $transfer->product_id, $transfer->to_location_type, (int) $transfer->to_location_id],
+                [(int) $data['product_id'], $data['from_location_type'], (int) $data['from_location_id']],
+                [(int) $data['product_id'], $data['to_location_type'], (int) $data['to_location_id']],
+            ];
+            $locationKeys = [];
+            foreach ($locations as [$productId, $type, $locationId]) {
+                $locationKeys[$productId.':'.$type.':'.$locationId] = [$productId, $type, $locationId];
+            }
+            ksort($locationKeys, SORT_STRING);
+
+            $stocks = [];
+            $quantities = [];
+            foreach ($locationKeys as $key => [$productId, $type, $locationId]) {
+                $stock = $this->getStock($productId, $type, $locationId, true);
+                if ($stock) {
+                    $stocks[$key] = $stock;
+                    $quantities[$key] = $this->toScaledInteger($stock->quantity, 3);
+                }
+            }
+
+            $oldSourceKey = $transfer->product_id.':'.$transfer->from_location_type.':'.$transfer->from_location_id;
+            $oldDestinationKey = $transfer->product_id.':'.$transfer->to_location_type.':'.$transfer->to_location_id;
+            $newSourceKey = $data['product_id'].':'.$data['from_location_type'].':'.$data['from_location_id'];
+            $newDestinationKey = $data['product_id'].':'.$data['to_location_type'].':'.$data['to_location_id'];
+            if (! isset($stocks[$oldSourceKey], $stocks[$oldDestinationKey])) {
+                throw ValidationException::withMessages(['transfer' => 'رکورد موجودی مبدأ یا مقصد انتقال قبلی پیدا نشد؛ ویرایش امن نیست.']);
+            }
+
+            $oldQuantity = $this->toScaledInteger($transfer->quantity, 3);
+            if ($this->bigCompare($quantities[$oldDestinationKey], $oldQuantity) < 0) {
+                throw ValidationException::withMessages(['quantity' => 'ویرایش ممکن نیست؛ موجودی مقصد انتقال قبلی از آن زمان مصرف یا منتقل شده است.']);
+            }
+            $quantities[$oldSourceKey] = $this->bigAdd($quantities[$oldSourceKey], $oldQuantity);
+            $this->assertQuantityFits($quantities[$oldSourceKey]);
+            $quantities[$oldDestinationKey] = $this->bigSubtract($quantities[$oldDestinationKey], $oldQuantity);
+
+            if (! isset($stocks[$newSourceKey])) {
+                throw ValidationException::withMessages(['quantity' => 'در موقعیت مبدأ جدید برای این محصول موجودی ثبت نشده است.']);
+            }
+            if (! isset($stocks[$newDestinationKey])) {
+                [$productId, $type, $locationId] = $locationKeys[$newDestinationKey];
+                $stocks[$newDestinationKey] = $this->createStock($productId, $type, $locationId);
+                $quantities[$newDestinationKey] = '0';
+            }
+
+            $newQuantity = $this->toScaledInteger($data['quantity'], 3);
+            if ($this->bigCompare($quantities[$newSourceKey], $newQuantity) < 0) {
+                throw ValidationException::withMessages(['quantity' => 'موجودی موقعیت مبدأ برای انتقال جدید کافی نیست.']);
+            }
+            $quantities[$newSourceKey] = $this->bigSubtract($quantities[$newSourceKey], $newQuantity);
+            $quantities[$newDestinationKey] = $this->bigAdd($quantities[$newDestinationKey], $newQuantity);
+            $this->assertQuantityFits($quantities[$newDestinationKey]);
+
+            foreach ($stocks as $key => $stock) {
+                $stock->quantity = $this->formatScaled($quantities[$key], 3);
+                $stock->save();
+            }
+
             $transfer->update($data);
         });
 
-        return redirect()->route('all.stocks')->with('success', 'اطلاعات انتقال به‌روز شد.');
+        return redirect()->route('all.stocks')->with('success', 'اطلاعات انتقال و موجودی موقعیت‌ها به‌روز شد.');
     }
 
     public function CancelTransfer(int $transferId)
@@ -265,6 +326,35 @@ class StockController extends Controller
     {
         $data = $request->validate([
             'request_token' => ['required', 'uuid'],
+            'product_id' => ['required', 'integer', Rule::exists('products', 'product_id')],
+            'from_location_type' => ['required', Rule::in(self::LOCATION_TYPES)],
+            'from_location_id' => ['required', 'integer', 'min:1'],
+            'to_location_type' => ['required', Rule::in(self::LOCATION_TYPES)],
+            'to_location_id' => ['required', 'integer', 'min:1'],
+            'quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,14})(?:\.\d{1,3})?$/', 'gt:0'],
+            'date' => ['required', 'date'],
+            'note' => ['nullable', 'string'],
+        ], [
+            'quantity.gt' => 'مقدار انتقال باید بیشتر از صفر باشد.',
+            'from_location_type.in' => 'موقعیت مبدأ معتبر نیست.',
+            'to_location_type.in' => 'موقعیت مقصد معتبر نیست.',
+        ]);
+
+        $this->assertLocationExists($data['from_location_type'], (int) $data['from_location_id'], 'from_location_id');
+        $this->assertLocationExists($data['to_location_type'], (int) $data['to_location_id'], 'to_location_id');
+        if ($data['from_location_type'] === $data['to_location_type'] && (int) $data['from_location_id'] === (int) $data['to_location_id']) {
+            throw ValidationException::withMessages(['to_location_id' => 'موقعیت مبدأ و مقصد باید متفاوت باشند.']);
+        }
+        if ($this->toScaledInteger($data['quantity'], 3) === '0') {
+            throw ValidationException::withMessages(['quantity' => 'مقدار انتقال باید بیشتر از صفر باشد.']);
+        }
+
+        return $data;
+    }
+
+    private function validatedTransferChanges(Request $request): array
+    {
+        $data = $request->validate([
             'product_id' => ['required', 'integer', Rule::exists('products', 'product_id')],
             'from_location_type' => ['required', Rule::in(self::LOCATION_TYPES)],
             'from_location_id' => ['required', 'integer', 'min:1'],

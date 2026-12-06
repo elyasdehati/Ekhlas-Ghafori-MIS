@@ -43,6 +43,11 @@
         <span class="nav-label">موجودی</span>
       </a>
 
+      <a class="nav-link" href="{{ route('all.branches') }}" data-nav="branches">
+        <span class="nav-icon"><i class="bi bi-geo-alt"></i></span>
+        <span class="nav-label">شاخه ها</span>
+      </a>
+
       <div class="nav-section"><span>مدیریت</span></div>
       <a class="nav-link" href="forms.html" data-nav="forms">
         <span class="nav-icon"><i class="bi bi-plus-square-dotted"></i></span>
