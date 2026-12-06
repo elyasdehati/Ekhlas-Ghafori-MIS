@@ -4,6 +4,7 @@ namespace App\Http\Controllers\backend;
 
 use App\Http\Controllers\Controller;
 use App\Models\Product;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Http\Request;
@@ -91,7 +92,14 @@ class ProductController extends Controller
     {
         $product = Product::findOrFail($productId);
         $imagePath = $product->image;
-        $product->delete();
+        try {
+            $product->delete();
+        } catch (QueryException $exception) {
+            if ((string) $exception->getCode() === '23000') {
+                return redirect()->route('all.product')->with('error', 'محصولی که در موجودی، انتقال یا خرید استفاده شده قابل حذف نیست.');
+            }
+            throw $exception;
+        }
 
         if ($imagePath) Storage::disk('public')->delete($imagePath);
 

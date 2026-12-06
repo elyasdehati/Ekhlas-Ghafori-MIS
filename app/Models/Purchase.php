@@ -18,6 +18,7 @@ class Purchase extends Model
         'shipping_cost' => 'decimal:2',
         'other_costs' => 'decimal:2',
         'total_cost' => 'decimal:2',
+        'stock_updated_at' => 'datetime',
     ];
 
     public function supplier(): BelongsTo
@@ -28,5 +29,10 @@ class Purchase extends Model
     public function items(): HasMany
     {
         return $this->hasMany(PurchaseItem::class, 'purchase_id', 'purchase_id');
+    }
+
+    public function warehouse(): BelongsTo
+    {
+        return $this->belongsTo(Warehouse::class, 'warehouse_id', 'warehouse_id');
     }
 }

@@ -7,6 +7,7 @@
   <section class="panel anim mb-3"><div class="panel-head"><div><h3>اطلاعات کلی</h3></div></div><div class="panel-body"><div class="row g-3">
     <div class="col-12 col-sm-6 col-lg-3"><span class="text-muted">شناسهٔ خرید</span><div class="fw-semibold">#{{ $purchase->purchase_id }}</div></div>
     <div class="col-12 col-sm-6 col-lg-3"><span class="text-muted">تأمین‌کننده</span><div class="fw-semibold">{{ $purchase->supplier?->name ?? '—' }}</div></div>
+    <div class="col-12 col-sm-6 col-lg-3"><span class="text-muted">گدام دریافت</span><div class="fw-semibold">{{ $purchase->warehouse?->location ?? '—' }}</div></div>
     <div class="col-12 col-sm-6 col-lg-3"><span class="text-muted">کشور و اطلاعات تماس</span><div class="fw-semibold">{{ $purchase->supplier?->country ?: '—' }} · {{ $purchase->supplier?->contact_info ?: '—' }}</div></div>
     <div class="col-12 col-sm-6 col-lg-3"><span class="text-muted">تاریخ خرید</span><div class="fw-semibold">{{ $purchase->date?->format('Y/m/d') }}</div></div>
     <div class="col-12 col-sm-6 col-lg-3"><span class="text-muted">ارز خرید</span><div class="fw-semibold">دلار آمریکا (USD)</div></div>

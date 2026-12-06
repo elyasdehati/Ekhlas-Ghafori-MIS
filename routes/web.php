@@ -6,6 +6,7 @@ use App\Http\Controllers\backend\SupplierController;
 use App\Http\Controllers\backend\ProductController;
 use App\Http\Controllers\backend\PurchaseController;
 use App\Http\Controllers\backend\WarehouseController;
+use App\Http\Controllers\backend\StockController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -47,6 +48,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/all/purchase', 'StorePurchase')->name('purchases.store');
         Route::get('/all/purchase/{purchaseId}', 'ViewPurchase')->name('purchases.show');
         Route::patch('/all/purchase/{purchaseId}', 'UpdatePurchase')->name('purchases.update');
+        Route::patch('/all/purchase/{purchaseId}/notification-status', 'UpdateStatusFromNotification')->name('purchases.notification-status');
         Route::delete('/all/purchase/{purchaseId}', 'DeletePurchase')->name('purchases.destroy');
     });
 
@@ -56,6 +58,15 @@ Route::middleware('auth')->group(function () {
         Route::post('/store/warehouse', 'StoreWarehouse')->name('warehouses.store');
         Route::patch('/update/warehouse/{warehouseId}', 'UpdateWarehouse')->name('warehouses.update');
         Route::delete('/delete/warehouse/{warehouseId}', 'DeleteWarehouse')->name('warehouses.destroy');
+    });
+
+    // Stock and Stock Transfer Controller
+    Route::controller(StockController::class)->group(function () {
+        Route::get('/all/stocks', 'AllStocks')->name('all.stocks');
+        Route::post('/store/stock-transfer', 'StoreTransfer')->name('stock-transfers.store');
+        Route::patch('/update/stock-transfer/{transferId}', 'UpdateTransfer')->name('stock-transfers.update');
+        Route::post('/cancel/stock-transfer/{transferId}', 'CancelTransfer')->name('stock-transfers.cancel');
+        Route::delete('/delete/stock-transfer/{transferId}', 'DeleteCancelledTransfer')->name('stock-transfers.destroy');
     });
 
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');

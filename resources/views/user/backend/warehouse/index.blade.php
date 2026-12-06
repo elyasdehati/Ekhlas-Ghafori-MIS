@@ -19,8 +19,8 @@
     <div class="page-actions"><button type="button" class="btn btn-gradient" data-bs-toggle="modal" data-bs-target="#addWarehouseModal"><i class="bi bi-plus-lg me-1"></i> افزودن گدام</button></div>
   </div>
 
-  @if(session('success'))
-    <div class="toast-container warehouse-toast"><div id="warehouseSuccessToast" class="toast baz-toast toast-success" role="status" aria-live="polite" aria-atomic="true" data-bs-delay="5000"><div class="toast-body"><span class="toast-ico"><i class="bi bi-check-lg"></i></span><p>{{ session('success') }}</p><button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="بستن"></button></div></div></div>
+  @if(session('success') || session('error'))
+    <div class="toast-container warehouse-toast"><div id="warehouseSuccessToast" class="toast baz-toast {{ session('error') ? 'toast-error' : 'toast-success' }}" role="status" aria-live="polite" aria-atomic="true" data-bs-delay="5000"><div class="toast-body"><span class="toast-ico"><i class="bi {{ session('error') ? 'bi-exclamation-lg' : 'bi-check-lg' }}"></i></span><p>{{ session('success') ?? session('error') }}</p><button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="بستن"></button></div></div></div>
   @endif
 
   @if($errors->any())

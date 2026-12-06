@@ -42,10 +42,10 @@
     </div>
   </div>
 
-  @if(session('success') || $errors->any())
+  @if(session('success') || session('error') || $errors->any())
     <div class="toast-container product-toast">
-      <div id="productNotificationToast" class="toast baz-toast {{ $errors->any() ? 'toast-danger' : 'toast-success' }} product-notification-toast" role="status" aria-live="polite" aria-atomic="true" data-bs-delay="7000">
-        <div class="toast-body"><span class="toast-ico"><i class="bi {{ $errors->any() ? 'bi-exclamation-lg' : 'bi-check-lg' }}"></i></span><p>{{ session('success') ?: $errors->first() }}</p><button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="بستن"></button></div>
+      <div id="productNotificationToast" class="toast baz-toast {{ ($errors->any() || session('error')) ? 'toast-danger' : 'toast-success' }} product-notification-toast" role="status" aria-live="polite" aria-atomic="true" data-bs-delay="7000">
+        <div class="toast-body"><span class="toast-ico"><i class="bi {{ ($errors->any() || session('error')) ? 'bi-exclamation-lg' : 'bi-check-lg' }}"></i></span><p>{{ session('error') ?? session('success') ?? $errors->first() }}</p><button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="بستن"></button></div>
       </div>
     </div>
   @endif

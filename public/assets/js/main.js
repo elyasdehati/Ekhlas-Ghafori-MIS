@@ -383,11 +383,28 @@
 
   notifItems.forEach(function (item) {
     item.addEventListener("click", function () {
+      if (item.hasAttribute("data-purchase-notification")) return;
       item.classList.remove("unread");
       item.classList.add("read");
       updateNotifBadge();
     });
   });
+
+  var purchaseNotifModal = qs("#purchaseNotificationModal");
+  if (purchaseNotifModal && window.bootstrap && window.bootstrap.Modal) {
+    qsa("[data-purchase-notification]").forEach(function (item) {
+      item.addEventListener("click", function () {
+        var statusUrl = item.getAttribute("data-status-url");
+        qs("#receivePurchaseNotificationForm", purchaseNotifModal).setAttribute("action", statusUrl);
+        qs("#cancelPurchaseNotificationForm", purchaseNotifModal).setAttribute("action", statusUrl);
+        qs("#purchaseNotificationSummary", purchaseNotifModal).textContent =
+          "خرید شمارهٔ " + item.getAttribute("data-purchase-id") + " از " +
+          item.getAttribute("data-supplier") + " به مبلغ " +
+          item.getAttribute("data-total") + " دالر";
+        window.bootstrap.Modal.getOrCreateInstance(purchaseNotifModal).show();
+      });
+    });
+  }
 
   if (markAllBtn) {
     markAllBtn.addEventListener("click", function () {

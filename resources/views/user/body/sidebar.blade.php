@@ -37,10 +37,10 @@
         <span class="nav-icon"><i class="bi bi-building"></i></span>
         <span class="nav-label">گدام ها</span>
       </a>
-      
-      <a class="nav-link" href="tables.html#customers" data-nav="customers">
-        <span class="nav-icon"><i class="bi bi-people"></i></span>
-        <span class="nav-label">مشتریان</span>
+
+      <a class="nav-link" href="{{ route('all.stocks') }}" data-nav="stocks">
+        <span class="nav-icon"><i class="bi bi-box"></i></span>
+        <span class="nav-label">موجودی</span>
       </a>
 
       <div class="nav-section"><span>مدیریت</span></div>

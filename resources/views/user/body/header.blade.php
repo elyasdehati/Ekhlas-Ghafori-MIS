@@ -81,6 +81,27 @@
             <button type="button" data-notifs-mark-all>خواندن همه</button>
         </div>
         <div class="notif-list">
+            @php
+                $pendingPurchaseNotifications = \App\Models\Purchase::with('supplier')
+                    ->where('status', 'pending')
+                    ->orderByDesc('purchase_id')
+                    ->limit(20)
+                    ->get();
+            @endphp
+            @foreach($pendingPurchaseNotifications as $pendingPurchase)
+                <button type="button" class="notif-item unread" data-purchase-notification
+                    data-status-url="{{ route('purchases.notification-status', $pendingPurchase->purchase_id) }}"
+                    data-purchase-id="{{ $pendingPurchase->purchase_id }}"
+                    data-supplier="{{ $pendingPurchase->supplier?->name ?? '—' }}"
+                    data-total="{{ number_format((float) $pendingPurchase->total_cost, 2) }}">
+                    <span class="notif-ico av-amber"><i class="bi bi-bag-plus"></i></span>
+                    <span>
+                        <strong>خرید در انتظار</strong>
+                        <p>خرید #{{ $pendingPurchase->purchase_id }} از {{ $pendingPurchase->supplier?->name ?? 'تأمین‌کننده' }} — {{ number_format((float) $pendingPurchase->total_cost, 2) }} USD</p>
+                        <time>برای تعیین وضعیت کلیک کنید</time>
+                    </span>
+                </button>
+            @endforeach
             <button type="button" class="notif-item unread">
             <span class="notif-ico av-emerald"><i class="bi bi-bag-check"></i></span>
             <span>
@@ -136,3 +157,14 @@
     <form id="userLogoutForm" method="POST" action="{{ route('user.logout') }}" class="d-none">@csrf</form>
     </div>
 </header>
+
+<div class="modal fade" id="purchaseNotificationModal" tabindex="-1" aria-labelledby="purchaseNotificationTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+        <div class="modal-header"><h2 class="modal-title fs-5" id="purchaseNotificationTitle">تعیین وضعیت خرید</h2><button type="button" class="btn-close ms-0 me-auto" data-bs-dismiss="modal" aria-label="بستن"></button></div>
+        <div class="modal-body"><p id="purchaseNotificationSummary" class="mb-0"></p></div>
+        <div class="modal-footer">
+            <form id="receivePurchaseNotificationForm" method="POST">@csrf @method('PATCH')<input type="hidden" name="status" value="received"><button type="submit" class="btn btn-gradient"><i class="bi bi-check-lg me-1"></i> دریافت شد</button></form>
+            <form id="cancelPurchaseNotificationForm" method="POST">@csrf @method('PATCH')<input type="hidden" name="status" value="cancelled"><button type="submit" class="btn btn-outline-danger"><i class="bi bi-x-lg me-1"></i> لغو شد</button></form>
+        </div>
+    </div></div>
+</div>

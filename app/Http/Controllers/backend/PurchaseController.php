@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\Purchase;
 use App\Models\PurchaseItem;
 use App\Models\Supplier;
+use App\Models\Warehouse;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +22,7 @@ class PurchaseController extends Controller
     {
         $search = trim((string) $request->query('search', ''));
         $purchases = Purchase::query()
-            ->with(['supplier', 'items'])
+            ->with(['supplier', 'warehouse', 'items'])
             ->withCount('items')
             ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($query) use ($search) {
@@ -36,6 +37,7 @@ class PurchaseController extends Controller
         return view('user.backend.purchase.index', [
             'purchases' => $purchases,
             'suppliers' => Supplier::orderBy('name')->get(),
+            'warehouses' => Warehouse::orderBy('location')->get(),
             'products' => Product::orderBy('name')->get(),
             'search' => $search,
         ]);
@@ -48,6 +50,7 @@ class PurchaseController extends Controller
             $totals = $this->calculateTotals($data);
             $purchase = Purchase::create([
                 'supplier_id' => $data['supplier_id'],
+                'warehouse_id' => $data['warehouse_id'],
                 'date' => $data['date'],
                 'amount_usd' => $totals['amount_usd'],
                 'shipping_cost' => $data['shipping_cost'] ?? '0',
@@ -56,14 +59,55 @@ class PurchaseController extends Controller
                 'status' => $data['status'],
             ]);
             $this->syncItems($purchase, $data);
+            if ($purchase->status === 'received') {
+                app(StockController::class)->applyPurchaseReceipt($purchase->load('items'));
+                $purchase->stock_updated_at = now();
+                $purchase->save();
+            }
         });
 
         return redirect()->route('all.purchases')->with('success', 'خرید با موفقیت ثبت شد.');
     }
 
+    public function UpdateStatusFromNotification(Request $request, int $purchaseId)
+    {
+        $data = $request->validate([
+            'status' => ['required', Rule::in(['received', 'cancelled'])],
+        ]);
+
+        $updated = DB::transaction(function () use ($purchaseId, $data) {
+            $purchase = Purchase::with('items')
+                ->where('purchase_id', $purchaseId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($purchase->status !== 'pending') {
+                return false;
+            }
+
+            if ($data['status'] === 'received') {
+                app(StockController::class)->applyPurchaseReceipt($purchase);
+                $purchase->stock_updated_at = now();
+            }
+
+            $purchase->status = $data['status'];
+            $purchase->save();
+
+            return true;
+        });
+
+        if (! $updated) {
+            return back()->with('error', 'وضعیت این خرید قبلاً تغییر کرده است.');
+        }
+
+        return back()->with('success', $data['status'] === 'received'
+            ? 'خرید دریافت شد و موجودی گدام به‌روز شد.'
+            : 'خرید لغو شد.');
+    }
+
     public function ViewPurchase(int $purchaseId)
     {
-        $purchase = Purchase::with(['supplier', 'items.product'])->findOrFail($purchaseId);
+        $purchase = Purchase::with(['supplier', 'warehouse', 'items.product'])->findOrFail($purchaseId);
         $purchase->items->each(function (PurchaseItem $item) {
             $item->line_total = $this->formatMinor($this->lineTotalMinor($item->quantity, $item->unit_cost));
         });
@@ -78,12 +122,33 @@ class PurchaseController extends Controller
 
     public function UpdatePurchase(Request $request, int $purchaseId)
     {
-        $purchase = Purchase::findOrFail($purchaseId);
-        $data = $this->validatedData($request);
-        DB::transaction(function () use ($purchase, $data) {
+        $data = $this->validatedData($request, allowMissingWarehouse: true);
+        DB::transaction(function () use ($purchaseId, $data) {
+            $purchase = Purchase::with('items')->where('purchase_id', $purchaseId)->lockForUpdate()->firstOrFail();
+            $previousStatus = $purchase->status;
+            $nextStatus = $data['status'];
+
+            if ($previousStatus === 'received' && $nextStatus === 'pending') {
+                throw ValidationException::withMessages(['status' => 'خرید دریافت‌شده را نمی‌توان دوباره در حالت انتظار گذاشت؛ برای برگشت موجودی آن را لغو کنید.']);
+            }
+
+            if ($previousStatus === 'received' && $nextStatus === 'received' && ! $purchase->stock_updated_at) {
+                throw ValidationException::withMessages(['status' => 'برای خریدهای دریافت‌شدهٔ قدیمی، ابتدا وضعیت را لغو کنید و سپس با گدام مقصد دوباره دریافت کنید.']);
+            }
+
+            if ($previousStatus === 'received' && $purchase->stock_updated_at
+                && ! $this->sameInventoryLines($purchase, $data)) {
+                throw ValidationException::withMessages(['items' => 'پس از دریافت خرید، گدام، محصولات و تعدادها قابل تغییر نیستند. ابتدا خرید را لغو کنید.']);
+            }
+
+            if ($previousStatus === 'received' && $nextStatus === 'cancelled' && $purchase->stock_updated_at) {
+                app(StockController::class)->reversePurchaseReceipt($purchase);
+            }
+
             $totals = $this->calculateTotals($data);
             $purchase->update([
                 'supplier_id' => $data['supplier_id'],
+                'warehouse_id' => $data['warehouse_id'] ?? null,
                 'date' => $data['date'],
                 'amount_usd' => $totals['amount_usd'],
                 'shipping_cost' => $data['shipping_cost'] ?? '0',
@@ -93,6 +158,12 @@ class PurchaseController extends Controller
             ]);
             $purchase->items()->delete();
             $this->syncItems($purchase, $data);
+
+            if ($nextStatus === 'received' && $previousStatus !== 'received') {
+                app(StockController::class)->applyPurchaseReceipt($purchase->load('items'));
+                $purchase->stock_updated_at = now();
+                $purchase->save();
+            }
         });
 
         return redirect()->route('all.purchases')->with('success', 'خرید با موفقیت ویرایش شد.');
@@ -100,12 +171,17 @@ class PurchaseController extends Controller
 
     public function DeletePurchase(int $purchaseId)
     {
-        $purchase = Purchase::findOrFail($purchaseId);
         try {
-            DB::transaction(function () use ($purchase) {
+            DB::transaction(function () use ($purchaseId) {
+                $purchase = Purchase::where('purchase_id', $purchaseId)->lockForUpdate()->firstOrFail();
+                if ($purchase->status === 'received') {
+                    throw ValidationException::withMessages(['purchase' => 'خرید دریافت‌شده قابل حذف نیست؛ ابتدا آن را لغو کنید تا موجودی به‌صورت امن برگشت داده شود.']);
+                }
                 $purchase->items()->delete();
                 $purchase->delete();
             });
+        } catch (ValidationException $exception) {
+            return back()->with('error', $exception->errors()['purchase'][0] ?? 'این خرید قابل حذف نیست.');
         } catch (QueryException $exception) {
             if ((string) $exception->getCode() === '23000') {
                 return back()->with('error', 'این خرید به اطلاعات دیگری وابسته است و حذف نشد.');
@@ -116,10 +192,14 @@ class PurchaseController extends Controller
         return redirect()->route('all.purchases')->with('success', 'خرید حذف شد.');
     }
 
-    private function validatedData(Request $request): array
+    private function validatedData(Request $request, bool $allowMissingWarehouse = false): array
     {
+        $warehouseRules = $allowMissingWarehouse && $request->input('status') === 'cancelled'
+            ? ['nullable', 'integer', Rule::exists('warehouses', 'warehouse_id')]
+            : ['required', 'integer', Rule::exists('warehouses', 'warehouse_id')];
         $data = $request->validate([
             'supplier_id' => ['required', 'integer', Rule::exists('suppliers', 'supplier_id')],
+            'warehouse_id' => $warehouseRules,
             'date' => ['required', 'date'],
             'shipping_cost' => ['nullable', 'numeric', 'regex:/^\d{1,16}(?:\.\d{1,2})?$/'],
             'other_costs' => ['nullable', 'numeric', 'regex:/^\d{1,16}(?:\.\d{1,2})?$/'],
@@ -144,6 +224,29 @@ class PurchaseController extends Controller
             }
         }
         return $data;
+    }
+
+    private function sameInventoryLines(Purchase $purchase, array $data): bool
+    {
+        if ((int) $purchase->warehouse_id !== (int) ($data['warehouse_id'] ?? 0)) {
+            return false;
+        }
+
+        $existing = [];
+        foreach ($purchase->items as $item) {
+            $productId = (int) $item->product_id;
+            $quantity = $this->toScaledInteger($item->quantity, 3);
+            $existing[$productId] = $this->bigAdd($existing[$productId] ?? '0', $quantity);
+        }
+        $submitted = [];
+        foreach ($data['items'] as $item) {
+            $productId = (int) $item['product_id'];
+            $quantity = $this->toScaledInteger($item['quantity'], 3);
+            $submitted[$productId] = $this->bigAdd($submitted[$productId] ?? '0', $quantity);
+        }
+        ksort($existing, SORT_NUMERIC);
+        ksort($submitted, SORT_NUMERIC);
+        return $existing === $submitted;
     }
 
     private function syncItems(Purchase $purchase, array $data): void
