@@ -15,9 +15,7 @@ return new class extends Migration
             $table->id('purchase_id');
             $table->foreignId('supplier_id')->constrained('suppliers', 'supplier_id')->restrictOnDelete();
             $table->date('date');
-            $table->decimal('amount_cny', 18, 2)->default(0);
             $table->decimal('amount_usd', 18, 2)->default(0);
-            $table->decimal('cny_to_usd_rate', 18, 6)->nullable();
             $table->decimal('shipping_cost', 18, 2)->default(0);
             $table->decimal('other_costs', 18, 2)->default(0);
             $table->decimal('total_cost', 18, 2)->default(0);

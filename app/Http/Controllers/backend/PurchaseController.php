@@ -33,10 +33,6 @@ class PurchaseController extends Controller
             })
             ->orderByDesc('date')->orderByDesc('purchase_id')->paginate(15)->withQueryString();
 
-        $purchases->getCollection()->each(function (Purchase $purchase) {
-            $purchase->purchase_currency = $this->purchaseCurrency($purchase);
-        });
-
         return view('user.backend.purchase.index', [
             'purchases' => $purchases,
             'suppliers' => Supplier::orderBy('name')->get(),
@@ -53,9 +49,7 @@ class PurchaseController extends Controller
             $purchase = Purchase::create([
                 'supplier_id' => $data['supplier_id'],
                 'date' => $data['date'],
-                'amount_cny' => $totals['amount_cny'],
                 'amount_usd' => $totals['amount_usd'],
-                'cny_to_usd_rate' => $data['currency'] === 'CNY' ? $data['cny_to_usd_rate'] : ($data['cny_to_usd_rate'] ?: null),
                 'shipping_cost' => $data['shipping_cost'] ?? '0',
                 'other_costs' => $data['other_costs'] ?? '0',
                 'total_cost' => $totals['total_cost'],
@@ -70,7 +64,6 @@ class PurchaseController extends Controller
     public function ViewPurchase(int $purchaseId)
     {
         $purchase = Purchase::with(['supplier', 'items.product'])->findOrFail($purchaseId);
-        $purchase->purchase_currency = $this->purchaseCurrency($purchase);
         $purchase->items->each(function (PurchaseItem $item) {
             $item->line_total = $this->formatMinor($this->lineTotalMinor($item->quantity, $item->unit_cost));
         });
@@ -92,9 +85,7 @@ class PurchaseController extends Controller
             $purchase->update([
                 'supplier_id' => $data['supplier_id'],
                 'date' => $data['date'],
-                'amount_cny' => $totals['amount_cny'],
                 'amount_usd' => $totals['amount_usd'],
-                'cny_to_usd_rate' => $data['currency'] === 'CNY' ? $data['cny_to_usd_rate'] : ($data['cny_to_usd_rate'] ?: null),
                 'shipping_cost' => $data['shipping_cost'] ?? '0',
                 'other_costs' => $data['other_costs'] ?? '0',
                 'total_cost' => $totals['total_cost'],
@@ -130,8 +121,6 @@ class PurchaseController extends Controller
         $data = $request->validate([
             'supplier_id' => ['required', 'integer', Rule::exists('suppliers', 'supplier_id')],
             'date' => ['required', 'date'],
-            'currency' => ['required', Rule::in(['CNY', 'USD'])],
-            'cny_to_usd_rate' => ['nullable', 'numeric', 'regex:/^\d{1,12}(?:\.\d{1,6})?$/', 'gt:0', 'required_if:currency,CNY'],
             'shipping_cost' => ['nullable', 'numeric', 'regex:/^\d{1,16}(?:\.\d{1,2})?$/'],
             'other_costs' => ['nullable', 'numeric', 'regex:/^\d{1,16}(?:\.\d{1,2})?$/'],
             'status' => ['required', Rule::in(self::STATUSES)],
@@ -142,8 +131,6 @@ class PurchaseController extends Controller
         ], [
             'supplier_id.required' => 'تأمین‌کننده را انتخاب کنید.',
             'date.required' => 'تاریخ خرید را وارد کنید.',
-            'currency.required' => 'ارز خرید را انتخاب کنید.',
-            'cny_to_usd_rate.required_if' => 'برای خرید به یوان، نرخ تبدیل را وارد کنید.',
             'items.required' => 'حداقل یک محصول به خرید اضافه کنید.',
             'items.min' => 'حداقل یک محصول به خرید اضافه کنید.',
             'items.*.product_id.required' => 'محصول هر ردیف را انتخاب کنید.',
@@ -156,9 +143,6 @@ class PurchaseController extends Controller
                 throw ValidationException::withMessages(["items.{$index}.quantity" => 'تعداد باید بیشتر از صفر باشد.']);
             }
         }
-        if (!empty($data['cny_to_usd_rate']) && $this->toScaledInteger($data['cny_to_usd_rate'], 6) === '0') {
-            throw ValidationException::withMessages(['cny_to_usd_rate' => 'نرخ تبدیل باید بیشتر از صفر باشد.']);
-        }
         return $data;
     }
 
@@ -169,7 +153,6 @@ class PurchaseController extends Controller
                 'product_id' => $item['product_id'],
                 'quantity' => $item['quantity'],
                 'unit_cost' => $item['unit_cost'],
-                'cost_currency' => $data['currency'],
             ]);
         }
     }
@@ -182,22 +165,11 @@ class PurchaseController extends Controller
         }
         $grandMinor = $this->bigAdd($productsMinor, $this->toScaledInteger($data['shipping_cost'] ?? '0', 2));
         $grandMinor = $this->bigAdd($grandMinor, $this->toScaledInteger($data['other_costs'] ?? '0', 2));
-        $rate = $data['cny_to_usd_rate'] ?? '';
-        if ($data['currency'] === 'CNY') {
-            $usdMinor = $this->divideRounded($this->bigMultiply($grandMinor, $this->toScaledInteger($rate, 6)), '1000000');
-            $cnyMinor = $grandMinor;
-        } else {
-            $usdMinor = $grandMinor;
-            $cnyMinor = $rate !== '' && $this->toScaledInteger($rate, 6) !== '0'
-                ? $this->divideRounded($this->bigMultiply($grandMinor, '1000000'), $this->toScaledInteger($rate, 6))
-                : '0';
-        }
-        if (max(strlen($grandMinor), strlen($cnyMinor), strlen($usdMinor)) > 18) {
+        if (strlen($grandMinor) > 18) {
             throw ValidationException::withMessages(['items' => 'مبلغ نهایی از حداکثر ظرفیت قابل ذخیره بیشتر است.']);
         }
         return [
-            'amount_cny' => $this->formatMinor($cnyMinor),
-            'amount_usd' => $this->formatMinor($usdMinor),
+            'amount_usd' => $this->formatMinor($grandMinor),
             'total_cost' => $this->formatMinor($grandMinor),
         ];
     }
@@ -206,11 +178,6 @@ class PurchaseController extends Controller
     {
         // quantity is stored to 3 decimals and unit cost to 4; convert their product to cents.
         return $this->divideRounded($this->bigMultiply($this->toScaledInteger($quantity, 3), $this->toScaledInteger($unitCost, 4)), '100000');
-    }
-
-    private function purchaseCurrency(Purchase $purchase): string
-    {
-        return (string) ($purchase->items->first()?->cost_currency ?? 'USD');
     }
 
     private function toScaledInteger(string|int|float $value, int $scale): string
@@ -259,7 +226,10 @@ class PurchaseController extends Controller
         foreach (str_split($numerator) as $digit) {
             $remainder = ltrim(($remainder === '0' ? '' : $remainder).$digit, '0') ?: '0';
             $q = 0;
-            while ($this->bigCompare($remainder, $denominator) >= 0) { $remainder = $this->bigSubtract($remainder, $denominator); $q++; }
+            while ($this->bigCompare($remainder, $denominator) >= 0) {
+                $remainder = $this->bigSubtract($remainder, $denominator);
+                $q++;
+            }
             $quotient .= (string) $q;
         }
         return [ltrim($quotient, '0') ?: '0', $remainder];
@@ -267,7 +237,8 @@ class PurchaseController extends Controller
 
     private function bigCompare(string $left, string $right): int
     {
-        $left = ltrim($left, '0') ?: '0'; $right = ltrim($right, '0') ?: '0';
+        $left = ltrim($left, '0') ?: '0';
+        $right = ltrim($right, '0') ?: '0';
         return strlen($left) <=> strlen($right) ?: strcmp($left, $right);
     }
 
@@ -276,7 +247,8 @@ class PurchaseController extends Controller
         $left = strrev($left); $right = strrev($right); $borrow = 0; $result = '';
         for ($i = 0; $i < strlen($left); $i++) {
             $digit = (int) $left[$i] - $borrow - (int) ($right[$i] ?? '0');
-            $borrow = $digit < 0 ? 1 : 0; $result .= (string) ($digit < 0 ? $digit + 10 : $digit);
+            $borrow = $digit < 0 ? 1 : 0;
+            $result .= (string) ($digit < 0 ? $digit + 10 : $digit);
         }
         return ltrim(strrev($result), '0') ?: '0';
     }
