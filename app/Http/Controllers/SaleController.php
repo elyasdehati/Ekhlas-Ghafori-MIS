@@ -38,8 +38,8 @@ class SaleController extends Controller
                 ->orWhereHas('sellerBranch', fn ($branch) => $branch->where('name', 'like', "%{$search}%"))
                 ->orWhereHas('buyerBranch', fn ($branch) => $branch->where('name', 'like', "%{$search}%"))))
             ->when($filters['currency'] ?? null, fn ($query, $currency) => $query->where('currency', $currency))
-            ->when(($filters['payment'] ?? null) === 'due', fn ($query) => $query->where('due_amount', '>', 0))
-            ->when(($filters['payment'] ?? null) === 'paid', fn ($query) => $query->where('due_amount', 0))
+            ->when(($filters['payment'] ?? null) === 'due', fn ($query) => $query->whereRaw(Sale::calculatedDueSql().' > 0'))
+            ->when(($filters['payment'] ?? null) === 'paid', fn ($query) => $query->whereRaw(Sale::calculatedDueSql().' = 0'))
             ->orderByDesc('sale_date')->orderByDesc('sale_id')->paginate(15)->withQueryString();
         $sales->getCollection()->each(fn (Sale $sale) => $this->decorateSaleFinancials($sale));
 
@@ -48,8 +48,8 @@ class SaleController extends Controller
             'search' => $search,
             'filters' => $filters,
             'saleCount' => Sale::where('sale_type', 'CUSTOMER')->count(),
-            'dueTotalUsd' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'USD')->sum('due_amount'),
-            'dueTotalAfn' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'AFN')->sum('due_amount'),
+            'dueTotalUsd' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'USD')->sum(DB::raw(Sale::calculatedDueSql())),
+            'dueTotalAfn' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'AFN')->sum(DB::raw(Sale::calculatedDueSql())),
         ]);
     }
 
@@ -149,7 +149,6 @@ class SaleController extends Controller
                 }
 
                 $paidMinor = $this->toScaledInteger($data['amount_paid'] ?? '0', 2);
-                $dueMinor = $this->bigCompare($paidMinor, $totalMinor) > 0 ? '0' : $this->bigSubtract($totalMinor, $paidMinor);
                 $profitMinor = $this->signedDifference($totalMinor, $costMinor);
 
                 if ($data['sale_type'] === 'CUSTOMER') {
@@ -170,7 +169,7 @@ class SaleController extends Controller
                     'total_amount' => $this->formatMinor($totalMinor),
                     'total_cost' => $this->formatMinor($costMinor),
                     'amount_paid' => $this->formatMinor($paidMinor),
-                    'due_amount' => $this->formatMinor($dueMinor),
+                    'due_amount' => $this->formatMinor($this->bigCompare($paidMinor, $totalMinor) > 0 ? '0' : $this->bigSubtract($totalMinor, $paidMinor)),
                     'profit_loss' => $this->formatSignedMinor($profitMinor),
                     'sale_date' => $data['sale_date'],
                     'request_token' => $data['request_token'],
@@ -423,12 +422,15 @@ class SaleController extends Controller
 
         DB::transaction(function () use ($saleId, $paymentMinor) {
             $sale = Sale::where('sale_id', $saleId)->lockForUpdate()->firstOrFail();
-            $dueMinor = $this->toScaledInteger($sale->due_amount, 2);
-            if ($this->bigCompare($paymentMinor, $dueMinor) > 0) {
-                throw ValidationException::withMessages(['payment_amount' => 'مبلغ پرداخت از قرض باقی‌مانده بیشتر است.']);
-            }
-            $sale->amount_paid = $this->formatMinor($this->bigAdd($this->toScaledInteger($sale->amount_paid, 2), $paymentMinor));
-            $sale->due_amount = $this->formatMinor($this->bigSubtract($dueMinor, $paymentMinor));
+            $sale->load('items');
+            [$totalMinor, $costMinor] = $this->calculateSaleItemTotals($sale);
+            $currentPaidMinor = $this->toScaledInteger($sale->amount_paid, 2);
+            $newPaidMinor = $this->bigAdd($currentPaidMinor, $paymentMinor);
+            $sale->amount_paid = $this->formatMinor($newPaidMinor);
+            $sale->due_amount = $this->formatMinor($this->bigCompare($newPaidMinor, $totalMinor) >= 0
+                ? '0'
+                : $this->bigSubtract($totalMinor, $newPaidMinor));
+            $sale->profit_loss = $this->formatSignedMinor($this->signedDifference($totalMinor, $costMinor));
             $sale->save();
         });
 
@@ -542,6 +544,18 @@ class SaleController extends Controller
     /** Recompute display totals from item prices and their captured purchase costs. */
     public function decorateSaleFinancials(Sale $sale): void
     {
+        [$total, $cost] = $this->calculateSaleItemTotals($sale);
+        $paid = $this->toScaledInteger($sale->amount_paid, 2);
+        $sale->setAttribute('display_total_amount', $this->formatMinor($total));
+        $sale->setAttribute('display_total_cost', $this->formatMinor($cost));
+        $sale->setAttribute('display_amount_paid', $this->formatMinor($paid));
+        $sale->setAttribute('display_due_amount', $this->formatMinor($this->bigCompare($paid, $total) >= 0 ? '0' : $this->bigSubtract($total, $paid)));
+        $sale->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($total, $cost)));
+    }
+
+    /** Sale profit is based on item revenue less the captured purchase cost; payments are excluded. */
+    private function calculateSaleItemTotals(Sale $sale): array
+    {
         $total = '0';
         $cost = '0';
         $exchangeRate = $sale->currency === 'USD' ? '1000000' : $this->toScaledInteger($sale->exchange_rate, 6);
@@ -557,12 +571,8 @@ class SaleController extends Controller
             $item->setAttribute('display_cost_amount', $this->formatMinor($lineCost));
             $item->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($lineTotal, $lineCost)));
         }
-        $paid = $this->toScaledInteger($sale->amount_paid, 2);
-        $sale->setAttribute('display_total_amount', $this->formatMinor($total));
-        $sale->setAttribute('display_total_cost', $this->formatMinor($cost));
-        $sale->setAttribute('display_amount_paid', $this->formatMinor($paid));
-        $sale->setAttribute('display_due_amount', $this->formatMinor($this->bigCompare($paid, $total) > 0 ? '0' : $this->bigSubtract($total, $paid)));
-        $sale->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($total, $cost)));
+
+        return [$total, $cost];
     }
 
     private function lineAmountMinor(string $quantityScaled, string $unitPriceScaled): string
@@ -594,6 +604,7 @@ class SaleController extends Controller
     {
         $negative = str_starts_with($minor, '-');
         $value = $negative ? substr($minor, 1) : $minor;
+
         return ($negative && $value !== '0' ? '-' : '').$this->formatMinor($value);
     }
 

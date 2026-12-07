@@ -5,6 +5,7 @@ namespace App\Http\Controllers\backend;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\SaleController;
 use App\Models\Customer;
+use App\Models\Sale;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -16,8 +17,12 @@ class CustomerController extends Controller
         $search = trim((string) $request->query('search', ''));
         $customers = Customer::query()
             ->withCount('sales')
-            ->withSum(['sales as outstanding_due_usd' => fn ($query) => $query->where('currency', 'USD')], 'due_amount')
-            ->withSum(['sales as outstanding_due_afn' => fn ($query) => $query->where('currency', 'AFN')], 'due_amount')
+            ->selectSub(fn ($query) => $query->from('sales as customer_sales')
+                ->selectRaw('COALESCE(SUM('.Sale::calculatedDueSql('customer_sales').'), 0)')
+                ->whereColumn('customer_sales.customer_id', 'customers.customer_id')->where('customer_sales.currency', 'USD'), 'outstanding_due_usd')
+            ->selectSub(fn ($query) => $query->from('sales as customer_sales')
+                ->selectRaw('COALESCE(SUM('.Sale::calculatedDueSql('customer_sales').'), 0)')
+                ->whereColumn('customer_sales.customer_id', 'customers.customer_id')->where('customer_sales.currency', 'AFN'), 'outstanding_due_afn')
             ->when($search !== '', fn ($query) => $query->where(fn ($q) => $q
                 ->where('name', 'like', "%{$search}%")
                 ->orWhere('phone', 'like', "%{$search}%")
@@ -30,8 +35,12 @@ class CustomerController extends Controller
     public function ShowCustomer(int $customerId)
     {
         $customer = Customer::withCount('sales')
-            ->withSum(['sales as outstanding_due_usd' => fn ($query) => $query->where('currency', 'USD')], 'due_amount')
-            ->withSum(['sales as outstanding_due_afn' => fn ($query) => $query->where('currency', 'AFN')], 'due_amount')
+            ->selectSub(fn ($query) => $query->from('sales as customer_sales')
+                ->selectRaw('COALESCE(SUM('.Sale::calculatedDueSql('customer_sales').'), 0)')
+                ->whereColumn('customer_sales.customer_id', 'customers.customer_id')->where('customer_sales.currency', 'USD'), 'outstanding_due_usd')
+            ->selectSub(fn ($query) => $query->from('sales as customer_sales')
+                ->selectRaw('COALESCE(SUM('.Sale::calculatedDueSql('customer_sales').'), 0)')
+                ->whereColumn('customer_sales.customer_id', 'customers.customer_id')->where('customer_sales.currency', 'AFN'), 'outstanding_due_afn')
             ->findOrFail($customerId);
         $sales = $customer->sales()->with(['items.product', 'sellerBranch', 'sellerWarehouse', 'buyerBranch'])
             ->orderByDesc('sale_date')->orderByDesc('sale_id')->paginate(15)->withQueryString();

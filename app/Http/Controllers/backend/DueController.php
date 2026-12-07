@@ -7,6 +7,7 @@ use App\Http\Controllers\SaleController;
 use App\Models\Due;
 use App\Models\Sale;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class DueController extends Controller
@@ -18,7 +19,7 @@ class DueController extends Controller
         ]);
         $search = trim((string) ($filters['search'] ?? ''));
 
-        $productDues = Sale::query()->where('sale_type', 'CUSTOMER')->where('due_amount', '>', 0)
+        $productDues = Sale::query()->where('sale_type', 'CUSTOMER')->whereRaw(Sale::calculatedDueSql().' > 0')
             ->with(['customer', 'items'])->when($search !== '', fn ($query) => $query->where(fn ($q) => $q
                 ->where('sale_id', 'like', "%{$search}%")
                 ->orWhereHas('customer', fn ($customer) => $customer->where('name', 'like', "%{$search}%")
@@ -26,7 +27,7 @@ class DueController extends Controller
             ->orderByDesc('sale_date')->orderByDesc('sale_id')
             ->paginate(10, ['*'], 'product_dues_page')->withQueryString();
 
-        $branchDues = Sale::query()->where('sale_type', 'BRANCH')->where('due_amount', '>', 0)
+        $branchDues = Sale::query()->where('sale_type', 'BRANCH')->whereRaw(Sale::calculatedDueSql().' > 0')
             ->with(['buyerBranch', 'items'])->when($search !== '', fn ($query) => $query->where(fn ($q) => $q
                 ->where('sale_id', 'like', "%{$search}%")
                 ->orWhereHas('buyerBranch', fn ($branch) => $branch->where('name', 'like', "%{$search}%")
@@ -51,13 +52,13 @@ class DueController extends Controller
             'branchDues' => $branchDues,
             'otherDues' => $otherDues,
             'search' => $search,
-            'productDueCount' => Sale::where('sale_type', 'CUSTOMER')->where('due_amount', '>', 0)->count(),
-            'branchDueCount' => Sale::where('sale_type', 'BRANCH')->where('due_amount', '>', 0)->count(),
+            'productDueCount' => Sale::where('sale_type', 'CUSTOMER')->whereRaw(Sale::calculatedDueSql().' > 0')->count(),
+            'branchDueCount' => Sale::where('sale_type', 'BRANCH')->whereRaw(Sale::calculatedDueSql().' > 0')->count(),
             'otherDueCount' => Due::where('due_type', 'OTHER')->where('due_amount', '>', 0)->count(),
-            'productDueUsd' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'USD')->sum('due_amount'),
-            'productDueAfn' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'AFN')->sum('due_amount'),
-            'branchDueUsd' => Sale::where('sale_type', 'BRANCH')->where('currency', 'USD')->sum('due_amount'),
-            'branchDueAfn' => Sale::where('sale_type', 'BRANCH')->where('currency', 'AFN')->sum('due_amount'),
+            'productDueUsd' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'USD')->sum(DB::raw(Sale::calculatedDueSql())),
+            'productDueAfn' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'AFN')->sum(DB::raw(Sale::calculatedDueSql())),
+            'branchDueUsd' => Sale::where('sale_type', 'BRANCH')->where('currency', 'USD')->sum(DB::raw(Sale::calculatedDueSql())),
+            'branchDueAfn' => Sale::where('sale_type', 'BRANCH')->where('currency', 'AFN')->sum(DB::raw(Sale::calculatedDueSql())),
             'otherDueUsd' => Due::where('due_type', 'OTHER')->where('currency', 'USD')->sum('due_amount'),
             'otherDueAfn' => Due::where('due_type', 'OTHER')->where('currency', 'AFN')->sum('due_amount'),
         ]);

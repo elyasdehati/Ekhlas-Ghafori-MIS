@@ -22,6 +22,20 @@ class Sale extends Model
         'sale_date' => 'datetime',
     ];
 
+    /** SQL expression matching the per-line, two-decimal total used in sale displays. */
+    public static function calculatedTotalSql(string $saleAlias = 'sales'): string
+    {
+        return "(SELECT COALESCE(SUM(ROUND(sale_items.quantity * sale_items.unit_price, 2)), 0) FROM sale_items WHERE sale_items.sale_id = {$saleAlias}.sale_id)";
+    }
+
+    /** Remaining balance is total minus payments, floored at zero for outstanding-dues queries. */
+    public static function calculatedDueSql(string $saleAlias = 'sales'): string
+    {
+        $total = self::calculatedTotalSql($saleAlias);
+
+        return "CASE WHEN {$total} > {$saleAlias}.amount_paid THEN {$total} - {$saleAlias}.amount_paid ELSE 0 END";
+    }
+
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class, 'customer_id', 'customer_id');
