@@ -10,6 +10,7 @@ use App\Http\Controllers\backend\StockController;
 use App\Http\Controllers\backend\BranchController;
 use App\Http\Controllers\backend\CustomerController;
 use App\Http\Controllers\backend\DueController;
+use App\Http\Controllers\backend\ExpenseController;
 use App\Http\Controllers\SaleController;
 use Illuminate\Support\Facades\Route;
 
@@ -113,6 +114,17 @@ Route::middleware('auth')->group(function () {
         Route::patch('/all/dues/{dueId}', 'UpdateDue')->name('dues.update');
         Route::delete('/all/dues/{dueId}', 'DeleteDue')->name('dues.destroy');
         Route::get('/all/dues/{dueId}', 'ShowDue')->name('dues.show');
+    });
+
+    // Expense Controller
+    Route::controller(ExpenseController::class)->group(function () {
+        Route::get('/all/expenses', 'AllExpenses')->name('all.expenses');
+        Route::get('/all/expenses/create', 'CreateExpense')->name('expenses.create');
+        Route::post('/store/expense', 'StoreExpense')->name('expenses.store');
+        Route::get('/all/expenses/{expenseId}/edit', 'EditExpense')->name('expenses.edit');
+        Route::patch('/update/expense/{expenseId}', 'UpdateExpense')->name('expenses.update');
+        Route::delete('/delete/expense/{expenseId}', 'DeleteExpense')->name('expenses.destroy');
+        Route::get('/all/expenses/{expenseId}', 'ShowExpense')->name('expenses.show');
     });
 
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');

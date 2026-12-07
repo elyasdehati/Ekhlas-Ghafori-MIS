@@ -48,6 +48,11 @@
         <span class="nav-label">قرضی‌ها</span>
       </a>
 
+      <a class="nav-link" href="{{ route('all.expenses') }}" data-nav="expenses">
+        <span class="nav-icon"><i class="bi bi-cash-stack"></i></span>
+        <span class="nav-label">مصارف</span>
+      </a>
+
       <a class="nav-link" href="{{ route('all.warehouses') }}" data-nav="warehouses">
         <span class="nav-icon"><i class="bi bi-building"></i></span>
         <span class="nav-label">گدام ها</span>
