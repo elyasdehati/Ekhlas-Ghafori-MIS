@@ -8,6 +8,8 @@ use App\Http\Controllers\backend\PurchaseController;
 use App\Http\Controllers\backend\WarehouseController;
 use App\Http\Controllers\backend\StockController;
 use App\Http\Controllers\backend\BranchController;
+use App\Http\Controllers\backend\CustomerController;
+use App\Http\Controllers\SaleController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -76,7 +78,29 @@ Route::middleware('auth')->group(function () {
         Route::post('/store/branch', 'StoreBranch')->name('branches.store');
         Route::get('/all/branches/{branchId}', 'ShowBranch')->name('branches.show');
         Route::patch('/update/branch/{branchId}', 'UpdateBranch')->name('branches.update');
+        Route::patch('/set-main-branch/{branchId}', 'SetMainBranch')->name('branches.set-main');
         Route::delete('/delete/branch/{branchId}', 'DeleteBranch')->name('branches.destroy');
+    });
+
+    // Customer Controller
+    Route::controller(CustomerController::class)->group(function () {
+        Route::get('/all/customers', 'AllCustomers')->name('all.customers');
+        Route::post('/store/customer', 'StoreCustomer')->name('customers.store');
+        Route::get('/all/customers/{customerId}', 'ShowCustomer')->name('customers.show');
+        Route::patch('/update/customer/{customerId}', 'UpdateCustomer')->name('customers.update');
+        Route::delete('/delete/customer/{customerId}', 'DeleteCustomer')->name('customers.destroy');
+    });
+
+    // Sale Controller
+    Route::controller(SaleController::class)->group(function () {
+        Route::get('/all/sales', 'AllSales')->name('all.sales');
+        Route::get('/all/sales/create', 'CreateSale')->name('sales.create');
+        Route::post('/store/sale', 'StoreSale')->name('sales.store');
+        Route::get('/all/sales/{saleId}/edit', 'EditSale')->name('sales.edit');
+        Route::patch('/all/sales/{saleId}', 'UpdateSale')->name('sales.update');
+        Route::delete('/all/sales/{saleId}', 'DeleteSale')->name('sales.destroy');
+        Route::get('/all/sales/{saleId}', 'ShowSale')->name('sales.show');
+        Route::post('/all/sales/{saleId}/payment', 'RecordPayment')->name('sales.payments.store');
     });
 
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');

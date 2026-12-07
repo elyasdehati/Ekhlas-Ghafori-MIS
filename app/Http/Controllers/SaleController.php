@@ -1,0 +1,670 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Branch;
+use App\Models\Customer;
+use App\Models\Product;
+use App\Models\PurchaseItem;
+use App\Models\Sale;
+use App\Models\SaleItem;
+use App\Models\Stock;
+use App\Models\Warehouse;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+
+class SaleController extends Controller
+{
+    private const LOCATION_TYPES = ['warehouse', 'branch'];
+
+    public function AllSales(Request $request)
+    {
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'currency' => ['nullable', Rule::in(['USD', 'AFN'])],
+            'payment' => ['nullable', Rule::in(['due', 'paid'])],
+        ]);
+        $search = trim((string) ($filters['search'] ?? ''));
+        $sales = Sale::query()->where('sale_type', 'CUSTOMER')->with(['customer', 'sellerBranch', 'sellerWarehouse'])
+            ->with(['items'])
+            ->withCount('items')
+            ->when($search !== '', fn ($query) => $query->where(fn ($q) => $q
+                ->where('sale_id', 'like', "%{$search}%")
+                ->orWhereHas('customer', fn ($customer) => $customer->where('name', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%"))
+                ->orWhereHas('sellerBranch', fn ($branch) => $branch->where('name', 'like', "%{$search}%"))
+                ->orWhereHas('buyerBranch', fn ($branch) => $branch->where('name', 'like', "%{$search}%"))))
+            ->when($filters['currency'] ?? null, fn ($query, $currency) => $query->where('currency', $currency))
+            ->when(($filters['payment'] ?? null) === 'due', fn ($query) => $query->where('due_amount', '>', 0))
+            ->when(($filters['payment'] ?? null) === 'paid', fn ($query) => $query->where('due_amount', 0))
+            ->orderByDesc('sale_date')->orderByDesc('sale_id')->paginate(15)->withQueryString();
+        $sales->getCollection()->each(fn (Sale $sale) => $this->decorateSaleFinancials($sale));
+
+        return view('user.backend.sale.index', [
+            'sales' => $sales,
+            'search' => $search,
+            'filters' => $filters,
+            'saleCount' => Sale::where('sale_type', 'CUSTOMER')->count(),
+            'dueTotalUsd' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'USD')->sum('due_amount'),
+            'dueTotalAfn' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'AFN')->sum('due_amount'),
+        ]);
+    }
+
+    public function CreateSale()
+    {
+        return view('user.backend.sale.create', [
+            'products' => Product::where('status', 'active')->orderBy('name')->get(),
+            'customers' => Customer::orderBy('name')->get(),
+            'mainBranch' => Branch::where('is_main', true)->first(),
+        ]);
+    }
+
+    public function StoreSale(Request $request)
+    {
+        $data = $this->validatedSale($request);
+
+        try {
+            $duplicate = DB::transaction(function () use ($data) {
+                if (Sale::where('request_token', $data['request_token'])->exists()) {
+                    return true;
+                }
+
+                $productIds = array_values(array_unique(array_map(fn ($item) => (int) $item['product_id'], $data['items'])));
+                sort($productIds, SORT_NUMERIC);
+                $lockedProductIds = Product::whereIn('product_id', $productIds)->orderBy('product_id')->lockForUpdate()
+                    ->pluck('product_id')->map(fn ($id) => (int) $id)->all();
+                if ($lockedProductIds !== $productIds) {
+                    throw ValidationException::withMessages(['items' => 'یکی از محصولات دیگر در دسترس نیست.']);
+                }
+
+                $quantities = [];
+                foreach ($data['items'] as $item) {
+                    $productId = (int) $item['product_id'];
+                    $quantities[$productId] = $this->bigAdd($quantities[$productId] ?? '0', $this->toScaledInteger($item['quantity'], 3));
+                }
+                ksort($quantities, SORT_NUMERIC);
+
+                $buyerBranchId = $data['sale_type'] === 'BRANCH' ? (int) $data['buyer_branch_id'] : null;
+                if ($buyerBranchId && $data['source_type'] === 'branch' && (int) $data['source_id'] === $buyerBranchId) {
+                    throw ValidationException::withMessages(['buyer_branch_id' => 'شعبهٔ فروشنده و خریدار باید متفاوت باشند.']);
+                }
+
+                $sellerStocks = [];
+                $buyerStocks = [];
+                foreach ($quantities as $productId => $quantity) {
+                    $stock = $this->stockAt($productId, $data['source_type'], (int) $data['source_id'], true);
+                    if (! $stock || $this->bigCompare($this->toScaledInteger($stock->quantity, 3), $quantity) < 0) {
+                        throw ValidationException::withMessages(['items' => 'موجودی کافی برای یکی از محصولات در موقعیت فروشنده وجود ندارد.']);
+                    }
+                    $sellerStocks[$productId] = $stock;
+
+                    if ($buyerBranchId) {
+                        $buyer = $this->stockAt($productId, 'branch', $buyerBranchId, true);
+                        if (! $buyer) {
+                            $buyer = $this->createStock($productId, 'branch', $buyerBranchId);
+                        }
+                        $buyerStocks[$productId] = $buyer;
+                    }
+                }
+
+                $exchangeRate = $data['currency'] === 'USD' ? '1000000' : $this->toScaledInteger($data['exchange_rate'], 6);
+                $itemsToCreate = [];
+                $totalMinor = '0';
+                $costMinor = '0';
+                $pricingExchangeRate = $data['currency'] === 'USD' ? '1000000' : $this->toScaledInteger($data['exchange_rate'], 6);
+                foreach ($data['items'] as $index => $item) {
+                    $productId = (int) $item['product_id'];
+                    $quantityScaled = $this->toScaledInteger($item['quantity'], 3);
+                    $unitPriceScaled = $this->toScaledInteger($item['unit_price'], 4);
+                    $lineTotal = $this->lineAmountMinor($quantityScaled, $unitPriceScaled);
+                    $unitCostUsd = $this->weightedPurchaseCost($productId);
+                    $unitPriceUsd = $data['currency'] === 'USD'
+                        ? $unitPriceScaled
+                        : $this->divideRounded($this->bigMultiply($unitPriceScaled, '1000000'), $pricingExchangeRate);
+                    if ($this->bigCompare($unitPriceUsd, $unitCostUsd) < 0) {
+                        throw ValidationException::withMessages(["items.{$index}.unit_price" => 'قیمت فروش از قیمت واحد خرید کمتر است و این فروش باعث ضرر می‌شود.']);
+                    }
+                    $lineCostUsd = $this->lineAmountMinor($quantityScaled, $unitCostUsd);
+                    $lineCost = $data['currency'] === 'USD'
+                        ? $lineCostUsd
+                        : $this->divideRounded($this->bigMultiply($lineCostUsd, $exchangeRate), '1000000');
+                    $totalMinor = $this->bigAdd($totalMinor, $lineTotal);
+                    $costMinor = $this->bigAdd($costMinor, $lineCost);
+                    $itemsToCreate[] = [
+                        'product_id' => $productId,
+                        'quantity' => $item['quantity'],
+                        'unit_price' => $item['unit_price'],
+                        'total_price' => $this->formatMinor($lineTotal),
+                        'unit_cost_usd' => $this->formatScaled($unitCostUsd, 4),
+                        'cost_amount' => $this->formatMinor($lineCost),
+                    ];
+                }
+                if (strlen($totalMinor) > 18 || strlen($costMinor) > 18) {
+                    throw ValidationException::withMessages(['items' => 'مبلغ فروش از ظرفیت قابل ذخیره بیشتر است.']);
+                }
+
+                $paidMinor = $this->toScaledInteger($data['amount_paid'] ?? '0', 2);
+                $dueMinor = $this->bigCompare($paidMinor, $totalMinor) > 0 ? '0' : $this->bigSubtract($totalMinor, $paidMinor);
+                $profitMinor = $this->signedDifference($totalMinor, $costMinor);
+
+                if ($data['sale_type'] === 'CUSTOMER') {
+                    $customerId = $data['customer_id'] ?? Customer::create($data['new_customer'])->customer_id;
+                    $buyerBranchId = null;
+                } else {
+                    $customerId = null;
+                }
+
+                $sale = Sale::create([
+                    'sale_type' => $data['sale_type'],
+                    'customer_id' => $customerId,
+                    'branch_id' => $data['source_type'] === 'branch' ? $data['source_id'] : null,
+                    'warehouse_id' => $data['source_type'] === 'warehouse' ? $data['source_id'] : null,
+                    'buyer_branch_id' => $buyerBranchId,
+                    'currency' => $data['currency'],
+                    'exchange_rate' => $data['currency'] === 'USD' ? '1.000000' : $data['exchange_rate'],
+                    'total_amount' => $this->formatMinor($totalMinor),
+                    'total_cost' => $this->formatMinor($costMinor),
+                    'amount_paid' => $this->formatMinor($paidMinor),
+                    'due_amount' => $this->formatMinor($dueMinor),
+                    'profit_loss' => $this->formatSignedMinor($profitMinor),
+                    'sale_date' => $data['sale_date'],
+                    'request_token' => $data['request_token'],
+                ]);
+
+                foreach ($itemsToCreate as $item) {
+                    $sale->items()->create($item);
+                }
+
+                foreach ($quantities as $productId => $quantity) {
+                    $sellerStock = $sellerStocks[$productId];
+                    $sellerStock->quantity = $this->formatScaled(
+                        $this->bigSubtract($this->toScaledInteger($sellerStock->quantity, 3), $quantity), 3
+                    );
+                    $sellerStock->save();
+
+                    if ($buyerBranchId) {
+                        $buyerStock = $buyerStocks[$productId];
+                        $buyerStock->quantity = $this->formatScaled(
+                            $this->bigAdd($this->toScaledInteger($buyerStock->quantity, 3), $quantity), 3
+                        );
+                        $this->assertQuantityFits($this->toScaledInteger($buyerStock->quantity, 3));
+                        $buyerStock->save();
+
+                    }
+                }
+
+                return false;
+            }, 3);
+        } catch (QueryException $exception) {
+            if (Sale::where('request_token', $data['request_token'])->exists()) {
+                return redirect()->route('all.sales')->with('success', 'این فروش قبلاً ثبت شده بود.');
+            }
+            throw $exception;
+        }
+
+        return redirect()->route('all.sales')->with('success', $duplicate ? 'این درخواست فروش قبلاً ثبت شده بود.' : 'فروش با موفقیت ثبت شد.');
+    }
+
+    public function ShowSale(int $saleId)
+    {
+        $sale = Sale::with(['customer', 'sellerBranch', 'sellerWarehouse', 'buyerBranch', 'items.product'])
+            ->findOrFail($saleId);
+        $this->decorateSaleFinancials($sale);
+
+        return view('user.backend.sale.show', compact('sale'));
+    }
+
+    public function EditSale(int $saleId)
+    {
+        $sale = Sale::with('items')->where('sale_type', 'CUSTOMER')->findOrFail($saleId);
+
+        return view('user.backend.sale.edit', [
+            'sale' => $sale,
+            'products' => Product::where('status', 'active')->orderBy('name')->get(),
+            'customers' => Customer::orderBy('name')->get(),
+        ]);
+    }
+
+    public function UpdateSale(Request $request, int $saleId)
+    {
+        $saleData = $request->validate([
+            'customer_id' => ['required', 'integer', Rule::exists('customers', 'customer_id')],
+            'currency' => ['required', Rule::in(['USD', 'AFN'])],
+            'exchange_rate' => [$request->input('currency') === 'AFN' ? 'required' : 'nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,11})(?:\\.\\d{1,6})?$/', 'gt:0'],
+            'sale_date' => ['required', 'date'],
+            'amount_paid' => ['nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,15})(?:\\.\\d{1,2})?$/', 'gte:0'],
+            'items' => ['required', 'array', 'min:1', 'max:100'],
+            'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'product_id')->where('status', 'active')],
+            'items.*.quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,14})(?:\\.\\d{1,3})?$/', 'gt:0'],
+            'items.*.unit_price' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,13})(?:\\.\\d{1,4})?$/', 'gte:0'],
+        ]);
+
+        DB::transaction(function () use ($saleId, $saleData) {
+            $sale = Sale::where('sale_id', $saleId)->lockForUpdate()->firstOrFail();
+            if ($sale->sale_type !== 'CUSTOMER' || $sale->stock_transfer_id) {
+                throw ValidationException::withMessages(['sale' => 'فقط فروش مستقیم به مشتری از این صفحه قابل ویرایش است.']);
+            }
+
+            $locationType = $sale->branch_id ? 'branch' : 'warehouse';
+            $locationId = (int) ($sale->branch_id ?: $sale->warehouse_id);
+            if (! $locationId) {
+                throw ValidationException::withMessages(['sale' => 'موقعیت فروشندهٔ این فروش پیدا نشد؛ ویرایش امن نیست.']);
+            }
+
+            $oldItems = $sale->items()->get();
+            $oldQuantities = [];
+            foreach ($oldItems as $item) {
+                $id = (int) $item->product_id;
+                $oldQuantities[$id] = $this->bigAdd($oldQuantities[$id] ?? '0', $this->toScaledInteger($item->quantity, 3));
+            }
+            $newQuantities = [];
+            foreach ($saleData['items'] as $item) {
+                $id = (int) $item['product_id'];
+                $newQuantities[$id] = $this->bigAdd($newQuantities[$id] ?? '0', $this->toScaledInteger($item['quantity'], 3));
+            }
+            $productIds = array_values(array_unique(array_merge(array_keys($oldQuantities), array_keys($newQuantities))));
+            sort($productIds, SORT_NUMERIC);
+            Product::whereIn('product_id', $productIds)->orderBy('product_id')->lockForUpdate()->get();
+
+            $stockChanges = [];
+            foreach ($productIds as $productId) {
+                $stock = $this->stockAt($productId, $locationType, $locationId, true);
+                $current = $stock ? $this->toScaledInteger($stock->quantity, 3) : '0';
+                $available = $this->bigAdd($current, $oldQuantities[$productId] ?? '0');
+                $newQuantity = $newQuantities[$productId] ?? '0';
+                if ($this->bigCompare($available, $newQuantity) < 0) {
+                    throw ValidationException::withMessages(['items' => 'موجودی کافی برای ویرایش این فروش وجود ندارد.']);
+                }
+                $stockChanges[$productId] = [$stock, $this->bigSubtract($available, $newQuantity)];
+            }
+
+            $exchangeRate = $saleData['currency'] === 'USD' ? '1000000' : $this->toScaledInteger($saleData['exchange_rate'], 6);
+            $totalMinor = '0';
+            $costMinor = '0';
+            $itemsToCreate = [];
+            foreach ($saleData['items'] as $index => $item) {
+                $productId = (int) $item['product_id'];
+                $quantity = $this->toScaledInteger($item['quantity'], 3);
+                $unitPrice = $this->toScaledInteger($item['unit_price'], 4);
+                $unitCostUsd = $this->weightedPurchaseCost($productId);
+                $unitPriceUsd = $saleData['currency'] === 'USD' ? $unitPrice
+                    : $this->divideRounded($this->bigMultiply($unitPrice, '1000000'), $exchangeRate);
+                if ($this->bigCompare($unitPriceUsd, $unitCostUsd) < 0) {
+                    throw ValidationException::withMessages(["items.{$index}.unit_price" => 'قیمت فروش از قیمت واحد خرید کمتر است و این فروش باعث ضرر می‌شود.']);
+                }
+                $lineTotal = $this->lineAmountMinor($quantity, $unitPrice);
+                $costUsd = $this->lineAmountMinor($quantity, $unitCostUsd);
+                $lineCost = $saleData['currency'] === 'USD' ? $costUsd
+                    : $this->divideRounded($this->bigMultiply($costUsd, $exchangeRate), '1000000');
+                $totalMinor = $this->bigAdd($totalMinor, $lineTotal);
+                $costMinor = $this->bigAdd($costMinor, $lineCost);
+                $itemsToCreate[] = [
+                    'product_id' => $productId, 'quantity' => $item['quantity'], 'unit_price' => $item['unit_price'],
+                    'total_price' => $this->formatMinor($lineTotal), 'unit_cost_usd' => $this->formatScaled($unitCostUsd, 4),
+                    'cost_amount' => $this->formatMinor($lineCost),
+                ];
+            }
+            $paid = $this->toScaledInteger($saleData['amount_paid'] ?? '0', 2);
+            $due = $this->bigCompare($paid, $totalMinor) > 0 ? '0' : $this->bigSubtract($totalMinor, $paid);
+
+            foreach ($stockChanges as $productId => [$stock, $quantity]) {
+                $stock ??= $this->createStock((int) $productId, $locationType, $locationId);
+                $stock->quantity = $this->formatScaled($quantity, 3);
+                $stock->save();
+            }
+            $sale->update([
+                'customer_id' => $saleData['customer_id'], 'currency' => $saleData['currency'],
+                'exchange_rate' => $saleData['currency'] === 'USD' ? '1.000000' : $saleData['exchange_rate'],
+                'total_amount' => $this->formatMinor($totalMinor), 'total_cost' => $this->formatMinor($costMinor),
+                'amount_paid' => $this->formatMinor($paid), 'due_amount' => $this->formatMinor($due),
+                'profit_loss' => $this->formatSignedMinor($this->signedDifference($totalMinor, $costMinor)),
+                'sale_date' => $saleData['sale_date'],
+            ]);
+            $sale->items()->delete();
+            foreach ($itemsToCreate as $item) {
+                $sale->items()->create($item);
+            }
+        }, 3);
+
+        return redirect()->route('sales.show', $saleId)->with('success', 'فروش و موجودی به‌روز شد.');
+    }
+
+    public function DeleteSale(int $saleId)
+    {
+        DB::transaction(function () use ($saleId) {
+            $sale = Sale::where('sale_id', $saleId)->lockForUpdate()->firstOrFail();
+            if ($sale->sale_type !== 'CUSTOMER' || $sale->stock_transfer_id) {
+                throw ValidationException::withMessages(['sale' => 'از این صفحه فقط می‌توان فروش مستقیم به مشتری را حذف کرد.']);
+            }
+            $locationType = $sale->branch_id ? 'branch' : 'warehouse';
+            $locationId = (int) ($sale->branch_id ?: $sale->warehouse_id);
+            if (! $locationId) {
+                throw ValidationException::withMessages(['sale' => 'موقعیت فروشندهٔ این فروش پیدا نشد؛ برگشت موجودی امن نیست.']);
+            }
+            $items = $sale->items()->get();
+            $productIds = $items->pluck('product_id')->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+            Product::whereIn('product_id', $productIds)->orderBy('product_id')->lockForUpdate()->get();
+            $restore = [];
+            foreach ($items as $item) {
+                $productId = (int) $item->product_id;
+                $restore[$productId] = $this->bigAdd($restore[$productId] ?? '0', $this->toScaledInteger($item->quantity, 3));
+            }
+            foreach ($restore as $productId => $quantity) {
+                $stock = $this->stockAt($productId, $locationType, $locationId, true)
+                    ?? $this->createStock($productId, $locationType, $locationId);
+                $newQuantity = $this->bigAdd($this->toScaledInteger($stock->quantity, 3), $quantity);
+                $this->assertQuantityFits($newQuantity);
+                $stock->quantity = $this->formatScaled($newQuantity, 3);
+                $stock->save();
+            }
+            $sale->delete();
+        }, 3);
+
+        return redirect()->route('all.sales')->with('success', 'فروش حذف و موجودی آن به موقعیت فروشنده بازگردانده شد.');
+    }
+
+    /** Create the financial sale record for an already-applied main-branch transfer. */
+    public function createBranchSaleFromTransfer(array $data, \App\Models\StockTransfer $transfer): Sale
+    {
+        if (Sale::where('stock_transfer_id', $transfer->transfer_id)->exists()) {
+            return Sale::where('stock_transfer_id', $transfer->transfer_id)->firstOrFail();
+        }
+
+        $quantity = $this->toScaledInteger($transfer->quantity, 3);
+        $unitPrice = $this->toScaledInteger($data['unit_price'], 4);
+        $total = $this->lineAmountMinor($quantity, $unitPrice);
+        $paid = $this->toScaledInteger($data['amount_paid'] ?? '0', 2);
+        $exchangeRate = $data['currency'] === 'USD' ? '1000000' : $this->toScaledInteger($data['exchange_rate'], 6);
+        $unitCostUsd = $this->weightedPurchaseCost((int) $transfer->product_id);
+        $unitPriceUsd = $data['currency'] === 'USD'
+            ? $unitPrice
+            : $this->divideRounded($this->bigMultiply($unitPrice, '1000000'), $exchangeRate);
+        if ($this->bigCompare($unitPriceUsd, $unitCostUsd) < 0) {
+            throw ValidationException::withMessages(['unit_price' => 'قیمت فروش از قیمت واحد خرید کمتر است و این فروش باعث ضرر می‌شود.']);
+        }
+        $costUsd = $this->lineAmountMinor($quantity, $unitCostUsd);
+        $cost = $data['currency'] === 'USD' ? $costUsd : $this->divideRounded($this->bigMultiply($costUsd, $exchangeRate), '1000000');
+
+        $sale = Sale::create([
+            'sale_type' => 'BRANCH', 'customer_id' => null,
+            'branch_id' => $transfer->from_location_id, 'warehouse_id' => null,
+            'buyer_branch_id' => $transfer->to_location_id,
+            'stock_transfer_id' => $transfer->transfer_id,
+            'currency' => $data['currency'], 'exchange_rate' => $data['currency'] === 'USD' ? '1.000000' : $data['exchange_rate'],
+            'total_amount' => $this->formatMinor($total), 'total_cost' => $this->formatMinor($cost),
+            'amount_paid' => $this->formatMinor($paid), 'due_amount' => $this->formatMinor($this->bigCompare($paid, $total) > 0 ? '0' : $this->bigSubtract($total, $paid)),
+            'profit_loss' => $this->formatSignedMinor($this->signedDifference($total, $cost)),
+            'sale_date' => $transfer->date, 'request_token' => $transfer->request_token,
+        ]);
+        $sale->items()->create([
+            'product_id' => $transfer->product_id, 'quantity' => $transfer->quantity,
+            'unit_price' => $data['unit_price'], 'total_price' => $this->formatMinor($total),
+            'unit_cost_usd' => $this->formatScaled($unitCostUsd, 4), 'cost_amount' => $this->formatMinor($cost),
+        ]);
+        return $sale;
+    }
+
+    public function RecordPayment(Request $request, int $saleId)
+    {
+        $data = $request->validate([
+            'payment_amount' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/', 'gt:0'],
+        ], ['payment_amount.gt' => 'مبلغ پرداخت باید بیشتر از صفر باشد.']);
+        $paymentMinor = $this->toScaledInteger($data['payment_amount'], 2);
+        if ($paymentMinor === '0') {
+            throw ValidationException::withMessages(['payment_amount' => 'مبلغ پرداخت باید بیشتر از صفر باشد.']);
+        }
+
+        DB::transaction(function () use ($saleId, $paymentMinor) {
+            $sale = Sale::where('sale_id', $saleId)->lockForUpdate()->firstOrFail();
+            $dueMinor = $this->toScaledInteger($sale->due_amount, 2);
+            if ($this->bigCompare($paymentMinor, $dueMinor) > 0) {
+                throw ValidationException::withMessages(['payment_amount' => 'مبلغ پرداخت از بدهی باقی‌مانده بیشتر است.']);
+            }
+            $sale->amount_paid = $this->formatMinor($this->bigAdd($this->toScaledInteger($sale->amount_paid, 2), $paymentMinor));
+            $sale->due_amount = $this->formatMinor($this->bigSubtract($dueMinor, $paymentMinor));
+            $sale->save();
+        });
+
+        return redirect()->route('sales.show', $saleId)->with('success', 'پرداخت ثبت شد.');
+    }
+
+    private function validatedSale(Request $request): array
+    {
+        if ($request->input('customer_id') === 'new') {
+            $request->merge(['customer_id' => null]);
+        }
+        $mainBranch = Branch::where('is_main', true)->first();
+        if (! $mainBranch) {
+            throw ValidationException::withMessages(['sale' => 'پیش از ثبت فروش، شعبهٔ اصلی را در مدیریت شعبه‌ها تعیین کنید.']);
+        }
+        $newCustomerRequired = ! $request->filled('customer_id');
+        $data = $request->validate([
+            'request_token' => ['required', 'uuid'],
+            'customer_id' => ['nullable', 'integer', Rule::exists('customers', 'customer_id')],
+            'new_customer.name' => [Rule::requiredIf($newCustomerRequired), 'nullable', 'string', 'max:255'],
+            'new_customer.phone' => ['nullable', 'string', 'max:50'],
+            'new_customer.email' => ['nullable', 'email', 'max:255'],
+            'new_customer.address' => ['nullable', 'string', 'max:255'],
+            'currency' => ['required', Rule::in(['USD', 'AFN'])],
+            'exchange_rate' => [$request->input('currency') === 'AFN' ? 'required' : 'nullable', 'numeric', 'regex:/^(?:0|[1-9]\d{0,11})(?:\.\d{1,6})?$/', 'gt:0'],
+            'sale_date' => ['required', 'date'],
+            'amount_paid' => ['nullable', 'numeric', 'regex:/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/', 'gte:0'],
+            'items' => ['required', 'array', 'min:1', 'max:100'],
+            'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'product_id')->where('status', 'active')],
+            'items.*.quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,14})(?:\.\d{1,3})?$/', 'gt:0'],
+            'items.*.unit_price' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,13})(?:\.\d{1,4})?$/', 'gte:0'],
+        ], [
+            'new_customer.name.required' => 'نام مشتری جدید را وارد کنید.',
+            'currency.required' => 'واحد پول را انتخاب کنید.',
+            'exchange_rate.required' => 'نرخ تبدیل ارز را وارد کنید.',
+            'items.required' => 'حداقل یک محصول به فروش اضافه کنید.',
+            'items.min' => 'حداقل یک محصول به فروش اضافه کنید.',
+            'items.*.quantity.gt' => 'تعداد هر محصول باید بیشتر از صفر باشد.',
+            'items.*.unit_price.gte' => 'قیمت واحد نمی‌تواند منفی باشد.',
+        ]);
+
+        $data['sale_type'] = 'CUSTOMER';
+        $data['source_type'] = 'branch';
+        $data['source_id'] = $mainBranch->branch_id;
+        $data['buyer_branch_id'] = null;
+        $data['customer_id'] = $data['customer_id'] ?? null;
+        $data['new_customer'] = $data['customer_id'] ? [] : array_filter($data['new_customer'] ?? [], fn ($value) => $value !== null && $value !== '');
+        foreach ($data['items'] as $index => $item) {
+            if ($this->toScaledInteger($item['quantity'], 3) === '0') {
+                throw ValidationException::withMessages(["items.{$index}.quantity" => 'تعداد هر محصول باید بیشتر از صفر باشد.']);
+            }
+        }
+        if ($data['currency'] === 'AFN' && $this->toScaledInteger($data['exchange_rate'], 6) === '0') {
+            throw ValidationException::withMessages(['exchange_rate' => 'نرخ تبدیل باید بیشتر از صفر باشد.']);
+        }
+
+        return $data;
+    }
+
+    private function stockAt(int $productId, string $type, int $locationId, bool $lock): ?Stock
+    {
+        $query = Stock::where('product_id', $productId);
+        if ($type === 'warehouse') {
+            $query->where('warehouse_id', $locationId)->whereNull('branch_id');
+        } else {
+            $query->where('branch_id', $locationId)->whereNull('warehouse_id');
+        }
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+        return $query->first();
+    }
+
+    private function createStock(int $productId, string $type, int $locationId): Stock
+    {
+        try {
+            return Stock::create([
+                'product_id' => $productId,
+                'warehouse_id' => $type === 'warehouse' ? $locationId : null,
+                'branch_id' => $type === 'branch' ? $locationId : null,
+                'quantity' => '0.000',
+            ]);
+        } catch (QueryException $exception) {
+            $stock = $this->stockAt($productId, $type, $locationId, true);
+            if ($stock) {
+                return $stock;
+            }
+            throw $exception;
+        }
+    }
+
+    /** Weighted average acquisition cost for a product, kept as USD with four decimals. */
+    private function weightedPurchaseCost(int $productId): string
+    {
+        $weightedCost = '0';
+        $quantity = '0';
+        $receivedItems = PurchaseItem::query()->where('product_id', $productId)
+            ->whereHas('purchase', fn ($purchase) => $purchase->where('status', 'received'))
+            ->get(['quantity', 'unit_cost']);
+
+        foreach ($receivedItems as $item) {
+            $itemQuantity = $this->toScaledInteger($item->quantity, 3);
+            $quantity = $this->bigAdd($quantity, $itemQuantity);
+            $weightedCost = $this->bigAdd($weightedCost,
+                $this->bigMultiply($itemQuantity, $this->toScaledInteger($item->unit_cost, 4)));
+        }
+
+        return $quantity === '0' ? '0' : $this->divideRounded($weightedCost, $quantity);
+    }
+
+    /** Recompute display totals from item prices and their captured purchase costs. */
+    private function decorateSaleFinancials(Sale $sale): void
+    {
+        $total = '0';
+        $cost = '0';
+        $exchangeRate = $sale->currency === 'USD' ? '1000000' : $this->toScaledInteger($sale->exchange_rate, 6);
+        foreach ($sale->items as $item) {
+            $quantity = $this->toScaledInteger($item->quantity, 3);
+            $lineTotal = $this->lineAmountMinor($quantity, $this->toScaledInteger($item->unit_price, 4));
+            $lineCostUsd = $this->lineAmountMinor($quantity, $this->toScaledInteger($item->unit_cost_usd, 4));
+            $lineCost = $sale->currency === 'USD' ? $lineCostUsd
+                : $this->divideRounded($this->bigMultiply($lineCostUsd, $exchangeRate), '1000000');
+            $total = $this->bigAdd($total, $lineTotal);
+            $cost = $this->bigAdd($cost, $lineCost);
+            $item->setAttribute('display_total_price', $this->formatMinor($lineTotal));
+            $item->setAttribute('display_cost_amount', $this->formatMinor($lineCost));
+            $item->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($lineTotal, $lineCost)));
+        }
+        $paid = $this->toScaledInteger($sale->amount_paid, 2);
+        $sale->setAttribute('display_total_amount', $this->formatMinor($total));
+        $sale->setAttribute('display_total_cost', $this->formatMinor($cost));
+        $sale->setAttribute('display_amount_paid', $this->formatMinor($paid));
+        $sale->setAttribute('display_due_amount', $this->formatMinor($this->bigCompare($paid, $total) > 0 ? '0' : $this->bigSubtract($total, $paid)));
+        $sale->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($total, $cost)));
+    }
+
+    private function lineAmountMinor(string $quantityScaled, string $unitPriceScaled): string
+    {
+        return $this->divideRounded($this->bigMultiply($quantityScaled, $unitPriceScaled), '100000');
+    }
+
+    private function toScaledInteger(string|int|float $value, int $scale): string
+    {
+        $value = trim((string) $value);
+        [$whole, $fraction] = array_pad(explode('.', $value, 2), 2, '');
+        $digits = ltrim($whole.str_pad(substr($fraction, 0, $scale), $scale, '0'), '0');
+        return $digits === '' ? '0' : $digits;
+    }
+
+    private function formatScaled(string $value, int $scale): string
+    {
+        $value = str_pad($value, $scale + 1, '0', STR_PAD_LEFT);
+        return substr($value, 0, -$scale).'.'.substr($value, -$scale);
+    }
+
+    private function formatMinor(string $minor): string
+    {
+        $minor = str_pad($minor, 3, '0', STR_PAD_LEFT);
+        return substr($minor, 0, -2).'.'.substr($minor, -2);
+    }
+
+    private function formatSignedMinor(string $minor): string
+    {
+        $negative = str_starts_with($minor, '-');
+        $value = $negative ? substr($minor, 1) : $minor;
+        return ($negative && $value !== '0' ? '-' : '').$this->formatMinor($value);
+    }
+
+    private function signedDifference(string $left, string $right): string
+    {
+        return $this->bigCompare($left, $right) >= 0
+            ? $this->bigSubtract($left, $right)
+            : '-'.$this->bigSubtract($right, $left);
+    }
+
+    private function bigAdd(string $left, string $right): string
+    {
+        $left = strrev($left); $right = strrev($right); $carry = 0; $result = '';
+        for ($i = 0, $length = max(strlen($left), strlen($right)); $i < $length; $i++) {
+            $sum = (int) ($left[$i] ?? '0') + (int) ($right[$i] ?? '0') + $carry;
+            $result .= (string) ($sum % 10); $carry = intdiv($sum, 10);
+        }
+        if ($carry) $result .= (string) $carry;
+        return strrev($result);
+    }
+
+    private function bigMultiply(string $left, string $right): string
+    {
+        $left = strrev($left); $right = strrev($right); $digits = array_fill(0, strlen($left) + strlen($right), 0);
+        for ($i = 0; $i < strlen($left); $i++) for ($j = 0; $j < strlen($right); $j++) $digits[$i + $j] += (int) $left[$i] * (int) $right[$j];
+        for ($i = 0; $i < count($digits) - 1; $i++) { $digits[$i + 1] += intdiv($digits[$i], 10); $digits[$i] %= 10; }
+        return ltrim(implode('', array_reverse($digits)), '0') ?: '0';
+    }
+
+    private function bigCompare(string $left, string $right): int
+    {
+        $left = ltrim($left, '0') ?: '0'; $right = ltrim($right, '0') ?: '0';
+        return strlen($left) <=> strlen($right) ?: strcmp($left, $right);
+    }
+
+    private function bigSubtract(string $left, string $right): string
+    {
+        if ($this->bigCompare($left, $right) < 0) {
+            throw ValidationException::withMessages(['amount' => 'مبلغ نمی‌تواند منفی شود.']);
+        }
+        $left = strrev($left); $right = strrev($right); $borrow = 0; $result = '';
+        for ($i = 0; $i < strlen($left); $i++) {
+            $digit = (int) $left[$i] - $borrow - (int) ($right[$i] ?? '0');
+            $borrow = $digit < 0 ? 1 : 0;
+            $result .= (string) ($digit < 0 ? $digit + 10 : $digit);
+        }
+        return ltrim(strrev($result), '0') ?: '0';
+    }
+
+    private function bigDivide(string $numerator, string $denominator): array
+    {
+        $quotient = ''; $remainder = '0';
+        foreach (str_split($numerator) as $digit) {
+            $remainder = ltrim(($remainder === '0' ? '' : $remainder).$digit, '0') ?: '0';
+            $q = 0;
+            while ($this->bigCompare($remainder, $denominator) >= 0) {
+                $remainder = $this->bigSubtract($remainder, $denominator);
+                $q++;
+            }
+            $quotient .= (string) $q;
+        }
+        return [ltrim($quotient, '0') ?: '0', $remainder];
+    }
+
+    private function divideRounded(string $numerator, string $denominator): string
+    {
+        [$quotient, $remainder] = $this->bigDivide($numerator, $denominator);
+        return $this->bigCompare($this->bigMultiply($remainder, '2'), $denominator) >= 0
+            ? $this->bigAdd($quotient, '1') : $quotient;
+    }
+
+    private function assertQuantityFits(string $scaled): void
+    {
+        if (strlen($scaled) > 18) {
+            throw ValidationException::withMessages(['quantity' => 'موجودی از ظرفیت قابل ذخیره بیشتر می‌شود.']);
+        }
+    }
+}

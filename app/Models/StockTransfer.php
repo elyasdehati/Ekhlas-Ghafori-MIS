@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class StockTransfer extends Model
 {
@@ -39,5 +40,10 @@ class StockTransfer extends Model
     public function toBranch(): BelongsTo
     {
         return $this->belongsTo(Branch::class, 'to_location_id', 'branch_id');
+    }
+
+    public function sale(): HasOne
+    {
+        return $this->hasOne(Sale::class, 'stock_transfer_id', 'transfer_id');
     }
 }

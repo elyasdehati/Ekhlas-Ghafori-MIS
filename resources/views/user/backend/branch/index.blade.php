@@ -5,6 +5,8 @@
 <style>
   .branch-page{--branch-line:rgba(99,102,241,.34)}
   .branch-page .branch-toast{position:fixed;top:1rem;right:1rem;z-index:1090;width:min(390px,calc(100vw - 2rem))}
+  #branchFormModal .modal-header{position:relative;padding-left:3.25rem}
+  #branchFormModal .modal-header .btn-close{position:absolute;left:1rem;right:auto;top:50%;margin:0;transform:translateY(-50%)}
   .branch-page .summary-card{height:100%;border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:1rem 1.1rem;display:flex;align-items:center;gap:.85rem}
   .branch-page .summary-icon{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:rgba(99,102,241,.12);color:#4f46e5;font-size:1.25rem;flex:none}
   .branch-page .summary-label{font-size:.85rem;color:var(--muted,#64748b)}.branch-page .summary-value{font-size:1.2rem;font-weight:700}
@@ -33,7 +35,7 @@
   @media(max-width:767.98px){.branch-page .warehouse-branch-group{gap:.75rem;padding:.9rem .15rem 1.1rem}.branch-page .pipeline-svg{display:none}.branch-page .page-actions,.branch-page .page-actions .btn{width:100%}.branch-page .filter-form>*{width:100%}}
 </style>
 <main class="content branch-page" id="main-content">
-  <div class="page-intro anim"><div><h2>مدیریت شعبه‌ها</h2><p>شعبه‌ها، موجودی جاری و ارتباط‌های ثبت‌شده با گدام‌ها را مدیریت کنید.</p></div><div class="page-actions"><button type="button" class="btn btn-gradient" data-bs-toggle="modal" data-bs-target="#branchFormModal" data-branch-create><i class="bi bi-plus-lg me-1"></i> افزودن شعبه</button></div></div>
+  <div class="page-intro anim"><div><h2>مدیریت شعبه‌ها</h2><p>شعبهٔ اصلی مالک موجودی فروشگاه است و فروش مشتریان از آن ثبت می‌شود.</p></div><div class="page-actions"><button type="button" class="btn btn-gradient" data-bs-toggle="modal" data-bs-target="#branchFormModal" data-branch-create><i class="bi bi-plus-lg me-1"></i> افزودن شعبه</button></div></div>
 
   @if(session('success') || session('error'))
     <div class="toast-container branch-toast"><div id="branchToast" class="toast baz-toast {{ session('error') ? 'toast-error' : 'toast-success' }}" role="status" aria-live="polite" data-bs-delay="6000"><div class="toast-body"><span class="toast-ico"><i class="bi {{ session('error') ? 'bi-exclamation-lg' : 'bi-check-lg' }}"></i></span><p>{{ session('success') ?? session('error') }}</p><button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="بستن"></button></div></div></div>
@@ -105,8 +107,9 @@
     </div>
     <div class="table-responsive"><table class="table table-modern branch-table mb-0"><thead><tr><th>شماره</th><th>شناسه</th><th>نام شعبه</th><th>موقعیت</th><th>محصول موجود</th><th>مجموع موجودی</th><th>یادداشت</th><th>عملیات</th></tr></thead><tbody>
       @forelse($branches as $branch)
-        <tr><td>{{ $branches->firstItem() + $loop->index }}</td><td>{{ $branch->branch_id }}</td><td><strong>{{ $branch->name }}</strong></td><td>{{ $branch->location }}</td><td>{{ $branch->product_count }}</td><td dir="ltr" class="text-end">{{ number_format((float)($branch->total_quantity ?? 0),3) }}</td><td class="branch-note" title="{{ $branch->note }}">{{ $branch->note ?: '—' }}</td><td><div class="branch-actions">
+        <tr><td>{{ $branches->firstItem() + $loop->index }}</td><td>{{ $branch->branch_id }}</td><td><strong>{{ $branch->name }}</strong> @if($branch->is_main)<span class="badge text-bg-primary">شعبهٔ اصلی</span>@endif</td><td>{{ $branch->location }}</td><td>{{ $branch->product_count }}</td><td dir="ltr" class="text-end">{{ number_format((float)($branch->total_quantity ?? 0),3) }}</td><td class="branch-note" title="{{ $branch->note }}">{{ $branch->note ?: '—' }}</td><td><div class="branch-actions">
           <a class="action-icon" href="{{ route('branches.show',$branch->branch_id) }}" title="جزئیات" aria-label="جزئیات شعبه"><i class="bi bi-eye"></i></a>
+          @unless($branch->is_main)<form method="POST" action="{{ route('branches.set-main',$branch->branch_id) }}">@csrf @method('PATCH')<button type="submit" class="action-icon" title="تعیین به‌عنوان شعبهٔ اصلی" aria-label="تعیین به‌عنوان شعبهٔ اصلی"><i class="bi bi-star"></i></button></form>@endunless
           <button type="button" class="action-icon" data-branch-edit data-bs-toggle="modal" data-bs-target="#branchFormModal" data-id="{{ $branch->branch_id }}" data-name="{{ $branch->name }}" data-location="{{ $branch->location }}" data-note="{{ $branch->note }}" data-action="{{ route('branches.update',$branch->branch_id) }}" title="ویرایش" aria-label="ویرایش شعبه"><i class="bi bi-pencil-square"></i></button>
           <form method="POST" action="{{ route('branches.destroy',$branch->branch_id) }}" class="branch-delete-form">@csrf @method('DELETE')<button type="submit" class="action-icon delete" title="حذف" aria-label="حذف شعبه"><i class="bi bi-trash3"></i></button></form>
         </div></td></tr>

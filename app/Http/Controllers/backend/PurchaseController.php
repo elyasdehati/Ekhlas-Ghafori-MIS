@@ -34,11 +34,13 @@ class PurchaseController extends Controller
             })
             ->orderByDesc('date')->orderByDesc('purchase_id')->paginate(15)->withQueryString();
 
+        $products = Product::orderBy('name')->get();
         return view('user.backend.purchase.index', [
             'purchases' => $purchases,
             'suppliers' => Supplier::orderBy('name')->get(),
             'warehouses' => Warehouse::orderBy('location')->get(),
-            'products' => Product::orderBy('name')->get(),
+            'products' => $products,
+            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
             'search' => $search,
         ]);
     }

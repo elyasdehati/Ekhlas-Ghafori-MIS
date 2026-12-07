@@ -44,7 +44,7 @@ class StockController extends Controller
             ->when($filters['branch_id'] ?? null, fn ($query, $id) => $query->where('branch_id', $id))
             ->orderBy('product_id')->orderBy('warehouse_id')->orderBy('branch_id');
 
-        $transferQuery = StockTransfer::query()->with(['product', 'fromWarehouse', 'fromBranch', 'toWarehouse', 'toBranch'])
+        $transferQuery = StockTransfer::query()->with(['product', 'fromWarehouse', 'fromBranch', 'toWarehouse', 'toBranch', 'sale'])
             ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($query) use ($search) {
                     $query->where('transfer_id', 'like', "%{$search}%")
@@ -71,12 +71,15 @@ class StockController extends Controller
             })
             ->orderByDesc('date')->orderByDesc('transfer_id');
 
+        $products = Product::orderBy('name')->get();
         return view('user.backend.stock.index', [
             'stocks' => $stockQuery->paginate(15)->withQueryString(),
             'transfers' => $transferQuery->paginate(10, ['*'], 'transfers_page')->withQueryString(),
-            'products' => Product::orderBy('name')->get(),
+            'products' => $products,
+            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
             'warehouses' => Warehouse::orderBy('location')->get(),
             'branches' => Branch::orderBy('name')->get(),
+            'mainBranch' => Branch::where('is_main', true)->first(),
             'branchOptions' => Branch::orderBy('name')->get()->map(fn (Branch $branch) => [
                 'id' => $branch->branch_id,
                 'label' => trim($branch->name.' — '.$branch->location, ' —'),
@@ -128,7 +131,7 @@ class StockController extends Controller
             $from->save();
             $to->save();
 
-            StockTransfer::create([
+            $transfer = StockTransfer::create([
                 'product_id' => $data['product_id'],
                 'from_location_type' => $data['from_location_type'],
                 'from_location_id' => $data['from_location_id'],
@@ -140,6 +143,9 @@ class StockController extends Controller
                 'status' => 'completed',
                 'note' => $data['note'] ?? null,
             ]);
+            if (($data['transfer_action'] ?? 'transfer') === 'branch_sale') {
+                app(\App\Http\Controllers\SaleController::class)->createBranchSaleFromTransfer($data, $transfer);
+            }
             return false;
             });
         } catch (QueryException $exception) {
@@ -158,6 +164,9 @@ class StockController extends Controller
 
         DB::transaction(function () use ($transferId, $data) {
             $transfer = StockTransfer::where('transfer_id', $transferId)->lockForUpdate()->firstOrFail();
+            if ($transfer->sale()->exists()) {
+                throw ValidationException::withMessages(['transfer' => 'فروش ثبت‌شده از بخش فروش قابل اصلاح است؛ انتقال و فروش آن را جداگانه تغییر ندهید.']);
+            }
             if ($transfer->status !== 'completed') {
                 throw ValidationException::withMessages(['transfer' => 'فقط انتقال تکمیل‌شده قابل ویرایش است.']);
             }
@@ -235,6 +244,9 @@ class StockController extends Controller
     {
         DB::transaction(function () use ($transferId) {
             $transfer = StockTransfer::where('transfer_id', $transferId)->lockForUpdate()->firstOrFail();
+            if ($transfer->sale()->exists()) {
+                throw ValidationException::withMessages(['transfer' => 'انتقال دارای فروش را نمی‌توان لغو کرد؛ ابتدا فروش مرتبط را بررسی کنید.']);
+            }
             if ($transfer->status !== 'completed') {
                 throw ValidationException::withMessages(['transfer' => 'این انتقال قبلاً لغو شده است.']);
             }
@@ -265,6 +277,9 @@ class StockController extends Controller
     {
         $deleted = DB::transaction(function () use ($transferId) {
             $transfer = StockTransfer::where('transfer_id', $transferId)->lockForUpdate()->firstOrFail();
+            if ($transfer->sale()->exists()) {
+                throw ValidationException::withMessages(['transfer' => 'انتقال دارای سابقهٔ فروش را نمی‌توان حذف کرد.']);
+            }
             if ($transfer->status !== 'cancelled') {
                 throw ValidationException::withMessages(['transfer' => 'فقط انتقال‌های لغوشده را می‌توان حذف کرد.']);
             }
@@ -325,6 +340,7 @@ class StockController extends Controller
     private function validatedTransfer(Request $request): array
     {
         $data = $request->validate([
+            'transfer_action' => ['nullable', Rule::in(['transfer', 'branch_sale'])],
             'request_token' => ['required', 'uuid'],
             'product_id' => ['required', 'integer', Rule::exists('products', 'product_id')],
             'from_location_type' => ['required', Rule::in(self::LOCATION_TYPES)],
@@ -334,6 +350,10 @@ class StockController extends Controller
             'quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,14})(?:\.\d{1,3})?$/', 'gt:0'],
             'date' => ['required', 'date'],
             'note' => ['nullable', 'string'],
+            'currency' => ['required_if:transfer_action,branch_sale', Rule::in(['USD', 'AFN'])],
+            'exchange_rate' => [$request->input('transfer_action') === 'branch_sale' && $request->input('currency') === 'AFN' ? 'required' : 'nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,11})(?:\\.\\d{1,6})?$/', 'gt:0'],
+            'unit_price' => ['required_if:transfer_action,branch_sale', 'nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,13})(?:\\.\\d{1,4})?$/', 'gte:0'],
+            'amount_paid' => ['nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,15})(?:\\.\\d{1,2})?$/', 'gte:0'],
         ], [
             'quantity.gt' => 'مقدار انتقال باید بیشتر از صفر باشد.',
             'from_location_type.in' => 'موقعیت مبدأ معتبر نیست.',
@@ -345,6 +365,20 @@ class StockController extends Controller
         if ($data['from_location_type'] === $data['to_location_type'] && (int) $data['from_location_id'] === (int) $data['to_location_id']) {
             throw ValidationException::withMessages(['to_location_id' => 'موقعیت مبدأ و مقصد باید متفاوت باشند.']);
         }
+        $mainBranchId = Branch::where('is_main', true)->value('branch_id');
+        $isMainBranchSale = ($data['transfer_action'] ?? 'transfer') === 'branch_sale';
+        if ($isMainBranchSale && (! $mainBranchId || $data['from_location_type'] !== 'branch'
+            || (int) $data['from_location_id'] !== (int) $mainBranchId
+            || $data['to_location_type'] !== 'branch'
+            || (int) $data['to_location_id'] === (int) $mainBranchId)) {
+            throw ValidationException::withMessages(['transfer_action' => 'فروش شعبه‌ای فقط از شعبهٔ اصلی به شعبهٔ دیگر ثبت می‌شود.']);
+        }
+        if (! $isMainBranchSale && $mainBranchId && $data['from_location_type'] === 'branch'
+            && (int) $data['from_location_id'] === (int) $mainBranchId && $data['to_location_type'] === 'branch'
+            && (int) $data['to_location_id'] !== (int) $mainBranchId) {
+            throw ValidationException::withMessages(['transfer_action' => 'انتقال از شعبهٔ اصلی به شعبهٔ دیگر باید به‌صورت فروش شعبه‌ای ثبت شود.']);
+        }
+        $data['transfer_action'] = $data['transfer_action'] ?? 'transfer';
         if ($this->toScaledInteger($data['quantity'], 3) === '0') {
             throw ValidationException::withMessages(['quantity' => 'مقدار انتقال باید بیشتر از صفر باشد.']);
         }

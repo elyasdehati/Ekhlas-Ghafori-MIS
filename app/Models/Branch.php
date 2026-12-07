@@ -11,6 +11,10 @@ class Branch extends Model
 
     protected $guarded = [];
 
+    protected $casts = [
+        'is_main' => 'boolean',
+    ];
+
     public function stocks(): HasMany
     {
         return $this->hasMany(Stock::class, 'branch_id', 'branch_id');

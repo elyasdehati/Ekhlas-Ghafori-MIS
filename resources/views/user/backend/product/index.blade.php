@@ -90,6 +90,7 @@
               data-category="{{ $product->category }}" data-brand="{{ $product->brand }}"
               data-barcode="{{ $product->barcode }}" data-description="{{ $product->description }}"
               data-price="{{ $product->sell_price }}" data-currency="{{ $product->sell_currency }}"
+              data-purchase-cost="{{ $purchaseUnitCostsUsd[$product->product_id] ?? '' }}"
               data-status="{{ $product->status }}"
               data-image="{{ $product->image ? asset('storage/'.$product->image) : '' }}"
               data-created="{{ optional($product->created_at)->toIso8601String() }}"
@@ -122,6 +123,7 @@
               <dt class="col-5 mb-2">برند</dt><dd class="col-7" id="infoProductBrand"></dd>
               <dt class="col-5 mb-2">بارکد</dt><dd class="col-7"><code class="product-barcode" id="infoProductBarcode" dir="ltr"></code></dd>
               <dt class="col-5 mb-2">قیمت فروش</dt><dd class="col-7" id="infoProductPrice"></dd>
+              <dt class="col-5 mb-2">قیمت واحد خرید (USD)</dt><dd class="col-7" id="infoProductPurchaseCost"></dd>
               <dt class="col-5 mb-2">واحد پول</dt><dd class="col-7" id="infoProductCurrency"></dd>
               <dt class="col-5 mb-2">وضعیت</dt><dd class="col-7" id="infoProductStatus"></dd>
               <dt class="col-5 mb-2">تاریخ ثبت</dt><dd class="col-7" id="infoProductCreated" dir="ltr"></dd>
@@ -218,6 +220,7 @@
         setText('infoProductBarcode', selectedProduct.barcode || 'ثبت نشده');
         setText('infoProductDescription', selectedProduct.description);
         setText('infoProductPrice', Number(selectedProduct.price || 0).toLocaleString('fa-IR') + ' ' + (selectedProduct.currency === 'USD' ? '$' : '؋'));
+        setText('infoProductPurchaseCost', selectedProduct.purchaseCost ? Number(selectedProduct.purchaseCost).toLocaleString('fa-IR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + ' $' : 'سابقهٔ خرید دریافت‌شده ندارد');
         setText('infoProductCurrency', selectedProduct.currency === 'USD' ? 'دلار' : 'افغانی');
         setText('infoProductStatus', selectedProduct.status === 'active' ? 'فعال' : 'غیرفعال');
         const createdAt = new Date(selectedProduct.created);

@@ -33,6 +33,16 @@
           <span class="nav-label">خریدها</span>
       </a>
 
+      <a class="nav-link" href="{{ route('all.sales') }}" data-nav="sales">
+        <span class="nav-icon"><i class="bi bi-receipt-cutoff"></i></span>
+        <span class="nav-label">فروش‌ها</span>
+      </a>
+
+      <a class="nav-link" href="{{ route('all.customers') }}" data-nav="customers">
+        <span class="nav-icon"><i class="bi bi-people"></i></span>
+        <span class="nav-label">مشتریان</span>
+      </a>
+
       <a class="nav-link" href="{{ route('all.warehouses') }}" data-nav="warehouses">
         <span class="nav-icon"><i class="bi bi-building"></i></span>
         <span class="nav-label">گدام ها</span>

@@ -22,6 +22,7 @@ return new class extends Migration
             $table->string('name');
             $table->string('location');
             $table->text('note')->nullable();
+            $table->boolean('is_main')->default(false);
             $table->timestamps();
         });
     }

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\backend;
 
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
+use App\Models\Product;
 use App\Models\StockTransfer;
 use App\Models\Warehouse;
 use Illuminate\Database\QueryException;
@@ -70,6 +71,7 @@ class BranchController extends Controller
             'branchCount' => Branch::count(),
             'stockedBranchCount' => Branch::whereHas('stocks', fn ($query) => $query->where('quantity', '>', 0))->count(),
             'connectionCount' => count($connections),
+            'mainBranchId' => Branch::where('is_main', true)->value('branch_id'),
         ]);
     }
 
@@ -89,11 +91,27 @@ class BranchController extends Controller
         return redirect()->route('all.branches')->with('success', 'اطلاعات شعبه به‌روز شد.');
     }
 
+    public function SetMainBranch(int $branchId)
+    {
+        DB::transaction(function () use ($branchId) {
+            Branch::query()->lockForUpdate()->get();
+            $branch = Branch::where('branch_id', $branchId)->firstOrFail();
+            Branch::query()->update(['is_main' => false]);
+            $branch->is_main = true;
+            $branch->save();
+        });
+
+        return redirect()->route('all.branches')->with('success', 'شعبهٔ اصلی فروشگاه تعیین شد. فروش مشتریان از موجودی همین شعبه ثبت می‌شود.');
+    }
+
     public function DeleteBranch(int $branchId)
     {
         try {
             DB::transaction(function () use ($branchId) {
                 $branch = Branch::where('branch_id', $branchId)->lockForUpdate()->firstOrFail();
+                if ($branch->is_main) {
+                    throw ValidationException::withMessages(['branch' => 'ابتدا شعبهٔ اصلی دیگری تعیین کنید، سپس این شعبه را حذف کنید.']);
+                }
                 $hasStock = $branch->stocks()->exists();
                 $hasTransfers = StockTransfer::query()->where(function ($query) use ($branchId) {
                     $query->where(fn ($q) => $q->where('from_location_type', 'branch')->where('from_location_id', $branchId))
@@ -117,14 +135,17 @@ class BranchController extends Controller
         return redirect()->route('all.branches')->with('success', 'شعبه حذف شد.');
     }
 
-    public function ShowBranch(int $branchId)
+    public function ShowBranch(Request $request, int $branchId)
     {
-        $branch = Branch::withSum('stocks as total_quantity', 'quantity')
-            ->withCount(['stocks as product_count' => fn ($query) => $query->where('quantity', '>', 0)])
-            ->findOrFail($branchId);
+        $period = $request->validate([
+            'from_date' => ['nullable', 'date'],
+            'to_date' => ['nullable', 'date', 'after_or_equal:from_date'],
+        ]);
+        $branch = Branch::findOrFail($branchId);
 
         $stocks = $branch->stocks()->with('product')->where('quantity', '>', 0)
             ->orderBy('product_id')->paginate(15, ['*'], 'stocks_page')->withQueryString();
+        $purchaseUnitCostsUsd = Product::purchaseUnitCostsUsd($stocks->getCollection()->pluck('product_id'));
 
         $transfers = StockTransfer::query()->with(['product', 'fromWarehouse', 'fromBranch', 'toWarehouse', 'toBranch'])
             ->where(function ($query) use ($branchId) {
@@ -132,6 +153,24 @@ class BranchController extends Controller
                     ->orWhere(fn ($q) => $q->where('to_location_type', 'branch')->where('to_location_id', $branchId));
             })->orderByDesc('date')->orderByDesc('transfer_id')
             ->paginate(10, ['*'], 'transfers_page')->withQueryString();
+
+        $branchTransfers = fn () => StockTransfer::query()->where('status', 'completed')->where(function ($query) use ($branchId) {
+            $query->where(fn ($q) => $q->where('from_location_type', 'branch')->where('from_location_id', $branchId))
+                ->orWhere(fn ($q) => $q->where('to_location_type', 'branch')->where('to_location_id', $branchId));
+        });
+        $today = now();
+        $transferSummary = [
+            'daily' => $branchTransfers()->whereDate('date', $today->toDateString())->count(),
+            'weekly' => $branchTransfers()->whereBetween('date', [$today->copy()->startOfWeek(), $today->copy()->endOfWeek()])->count(),
+            'monthly' => $branchTransfers()->whereYear('date', $today->year)->whereMonth('date', $today->month)->count(),
+            'yearly' => $branchTransfers()->whereYear('date', $today->year)->count(),
+            'custom' => null,
+        ];
+        if (! empty($period['from_date']) && ! empty($period['to_date'])) {
+            $transferSummary['custom'] = $branchTransfers()
+                ->whereDate('date', '>=', $period['from_date'])
+                ->whereDate('date', '<=', $period['to_date'])->count();
+        }
 
         $relatedTransfers = StockTransfer::query()->where('status', 'completed')->where(function ($query) use ($branchId) {
             $query->where(fn ($q) => $q->where('from_location_type', 'warehouse')->where('to_location_type', 'branch')->where('to_location_id', $branchId))
@@ -141,7 +180,7 @@ class BranchController extends Controller
         $relatedWarehouses = Warehouse::query()->whereIn('warehouse_id', $relatedWarehouseIds)
             ->withSum('stocks as total_quantity', 'quantity')->orderBy('location')->get();
 
-        return view('user.backend.branch.show', compact('branch', 'stocks', 'transfers', 'relatedWarehouses'));
+        return view('user.backend.branch.show', compact('branch', 'stocks', 'transfers', 'relatedWarehouses', 'transferSummary', 'period', 'purchaseUnitCostsUsd'));
     }
 
     private function validatedData(Request $request): array

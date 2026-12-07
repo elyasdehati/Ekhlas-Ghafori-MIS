@@ -14,8 +14,10 @@ use Intervention\Image\Laravel\Facades\Image;
 class ProductController extends Controller
 {
     public function AllProduct(){
+        $products = Product::orderByDesc('created_at')->get();
         return view('user.backend.product.index', [
-            'products' => Product::orderByDesc('created_at')->get(),
+            'products' => $products,
+            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
             'categories' => Product::query()->whereNotNull('category')->where('category', '!=', '')->distinct()->orderBy('category')->pluck('category'),
         ]);
     }
