@@ -55,10 +55,12 @@ class SaleController extends Controller
 
     public function CreateSale()
     {
+        $products = Product::where('status', 'active')->orderBy('name')->get();
         return view('user.backend.sale.create', [
-            'products' => Product::where('status', 'active')->orderBy('name')->get(),
+            'products' => $products,
             'customers' => Customer::orderBy('name')->get(),
             'mainBranch' => Branch::where('is_main', true)->first(),
+            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
         ]);
     }
 
@@ -220,11 +222,13 @@ class SaleController extends Controller
     public function EditSale(int $saleId)
     {
         $sale = Sale::with('items')->where('sale_type', 'CUSTOMER')->findOrFail($saleId);
+        $products = Product::where('status', 'active')->orderBy('name')->get();
 
         return view('user.backend.sale.edit', [
             'sale' => $sale,
-            'products' => Product::where('status', 'active')->orderBy('name')->get(),
+            'products' => $products,
             'customers' => Customer::orderBy('name')->get(),
+            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
         ]);
     }
 
@@ -421,7 +425,7 @@ class SaleController extends Controller
             $sale = Sale::where('sale_id', $saleId)->lockForUpdate()->firstOrFail();
             $dueMinor = $this->toScaledInteger($sale->due_amount, 2);
             if ($this->bigCompare($paymentMinor, $dueMinor) > 0) {
-                throw ValidationException::withMessages(['payment_amount' => 'مبلغ پرداخت از بدهی باقی‌مانده بیشتر است.']);
+                throw ValidationException::withMessages(['payment_amount' => 'مبلغ پرداخت از قرض باقی‌مانده بیشتر است.']);
             }
             $sale->amount_paid = $this->formatMinor($this->bigAdd($this->toScaledInteger($sale->amount_paid, 2), $paymentMinor));
             $sale->due_amount = $this->formatMinor($this->bigSubtract($dueMinor, $paymentMinor));
@@ -536,7 +540,7 @@ class SaleController extends Controller
     }
 
     /** Recompute display totals from item prices and their captured purchase costs. */
-    private function decorateSaleFinancials(Sale $sale): void
+    public function decorateSaleFinancials(Sale $sale): void
     {
         $total = '0';
         $cost = '0';

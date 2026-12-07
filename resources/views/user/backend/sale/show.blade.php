@@ -5,7 +5,7 @@
 <style>
   .sale-detail .summary-card{height:100%;border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:1rem 1.1rem}
   .sale-detail .summary-label{font-size:.85rem;color:var(--muted,#64748b)}.sale-detail .summary-value{font-size:1.15rem;font-weight:700;direction:ltr;text-align:right;unicode-bidi:isolate}
-  .sale-detail .table-modern th,.sale-detail .table-modern td{vertical-align:middle;white-space:nowrap}.sale-detail .items-table th{background:rgba(99,102,241,.06)}.sale-detail .detail-actions{display:flex;gap:.5rem;flex-wrap:wrap}.sale-detail .money{direction:ltr;text-align:right;unicode-bidi:isolate}
+  .sale-detail .table-modern th,.sale-detail .table-modern td{vertical-align:middle}.sale-detail .items-table{min-width:900px}.sale-detail .items-table td:first-child{white-space:normal;min-width:190px}.sale-detail .items-table th{background:rgba(99,102,241,.06)}.sale-detail .detail-actions{display:flex;gap:.5rem;flex-wrap:wrap}.sale-detail .money{direction:ltr;text-align:right;unicode-bidi:isolate}
 </style>
 <main class="content sale-detail" id="main-content">
   <div class="page-intro anim"><div><h2>جزئیات فروش #{{ $sale->sale_id }}</h2><p>{{ $sale->sale_date?->format('Y/m/d H:i') }} · {{ $sale->sale_type==='BRANCH' ? 'فروش به شعبه' : 'فروش به مشتری' }}</p></div><div class="page-actions detail-actions">
@@ -37,7 +37,7 @@
   </tbody><tfoot><tr class="fw-bold"><td colspan="3">مجموع</td><td class="money">{{ number_format((float)$sale->display_total_amount,2) }} {{ $symbol }}</td><td></td><td class="money">{{ number_format((float)$sale->display_total_cost,2) }} {{ $symbol }}</td><td class="money {{ (float)$sale->display_profit_loss<0?'text-danger':'text-success' }}">{{ number_format((float)$sale->display_profit_loss,2) }} {{ $symbol }}</td></tr></tfoot></table></div></section>
 
   @if((float)$sale->display_due_amount>0)
-    <section class="panel anim"><div class="panel-head"><div><h3>ثبت پرداخت</h3><p>پرداخت جدید به مبلغ پرداخت‌شده افزوده و بدهی کاهش می‌یابد.</p></div></div><div class="p-3"><form method="POST" action="{{ route('sales.payments.store',$sale->sale_id) }}" class="row g-3 align-items-end">@csrf<div class="col-12 col-md-5"><label for="paymentAmount" class="form-label">مبلغ پرداخت ({{ $sale->currency }})</label><input id="paymentAmount" name="payment_amount" type="number" min="0.01" step="0.01" max="{{ $sale->display_due_amount }}" class="form-control" required></div><div class="col-12 col-md-auto"><button type="submit" class="btn btn-gradient"><i class="bi bi-cash-coin me-1"></i> ثبت پرداخت</button></div></form></div></section>
+    <section class="panel anim"><div class="panel-head"><div><h3>ثبت پرداخت</h3><p>پرداخت جدید به مبلغ پرداخت‌شده افزوده و قرض کاهش می‌یابد.</p></div></div><div class="p-3"><form method="POST" action="{{ route('sales.payments.store',$sale->sale_id) }}" class="row g-3 align-items-end">@csrf<div class="col-12 col-md-5"><label for="paymentAmount" class="form-label">مبلغ پرداخت ({{ $sale->currency }})</label><input id="paymentAmount" name="payment_amount" type="number" min="0.01" step="0.01" max="{{ $sale->display_due_amount }}" class="form-control" required></div><div class="col-12 col-md-auto"><button type="submit" class="btn btn-gradient"><i class="bi bi-cash-coin me-1"></i> ثبت پرداخت</button></div></form></div></section>
   @endif
 </main>
 @endsection

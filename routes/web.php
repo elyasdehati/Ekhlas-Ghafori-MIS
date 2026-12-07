@@ -9,6 +9,7 @@ use App\Http\Controllers\backend\WarehouseController;
 use App\Http\Controllers\backend\StockController;
 use App\Http\Controllers\backend\BranchController;
 use App\Http\Controllers\backend\CustomerController;
+use App\Http\Controllers\backend\DueController;
 use App\Http\Controllers\SaleController;
 use Illuminate\Support\Facades\Route;
 
@@ -101,6 +102,17 @@ Route::middleware('auth')->group(function () {
         Route::delete('/all/sales/{saleId}', 'DeleteSale')->name('sales.destroy');
         Route::get('/all/sales/{saleId}', 'ShowSale')->name('sales.show');
         Route::post('/all/sales/{saleId}/payment', 'RecordPayment')->name('sales.payments.store');
+    });
+
+    // Due Controller
+    Route::controller(DueController::class)->group(function () {
+        Route::get('/all/dues', 'AllDues')->name('all.dues');
+        Route::get('/all/dues/create', 'CreateDue')->name('dues.create');
+        Route::post('/store/due', 'StoreDue')->name('dues.store');
+        Route::get('/all/dues/{dueId}/edit', 'EditDue')->name('dues.edit');
+        Route::patch('/all/dues/{dueId}', 'UpdateDue')->name('dues.update');
+        Route::delete('/all/dues/{dueId}', 'DeleteDue')->name('dues.destroy');
+        Route::get('/all/dues/{dueId}', 'ShowDue')->name('dues.show');
     });
 
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');

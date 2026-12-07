@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\backend;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\SaleController;
 use App\Models\Customer;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -34,6 +35,7 @@ class CustomerController extends Controller
             ->findOrFail($customerId);
         $sales = $customer->sales()->with(['items.product', 'sellerBranch', 'sellerWarehouse', 'buyerBranch'])
             ->orderByDesc('sale_date')->orderByDesc('sale_id')->paginate(15)->withQueryString();
+        $sales->getCollection()->each(fn ($sale) => app(SaleController::class)->decorateSaleFinancials($sale));
 
         return view('user.backend.customer.show', compact('customer', 'sales'));
     }

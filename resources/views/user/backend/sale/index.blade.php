@@ -7,27 +7,27 @@
   .sales-page .summary-card{height:100%;border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:1rem 1.1rem;display:flex;align-items:center;gap:.85rem}
   .sales-page .summary-icon{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:rgba(99,102,241,.12);color:#4f46e5;font-size:1.25rem;flex:none}
   .sales-page .summary-label{font-size:.85rem;color:var(--muted,#64748b)}.sales-page .summary-value{font-size:1.15rem;font-weight:700;direction:ltr;text-align:right}
-  .sales-page .table-modern th,.sales-page .table-modern td{vertical-align:middle;white-space:nowrap}.sales-page .money{direction:ltr;text-align:right;unicode-bidi:isolate}
+  .sales-page .table-modern th,.sales-page .table-modern td{vertical-align:middle}.sales-page .table-responsive table{min-width:1050px}.sales-page .table-modern td.money,.sales-page .table-modern td:last-child{white-space:nowrap}.sales-page .money{direction:ltr;text-align:right;unicode-bidi:isolate}
   .sales-page .filter-form .form-control,.sales-page .filter-form .form-select{min-width:min(170px,100%)}
   @media(max-width:575.98px){.sales-page .page-actions,.sales-page .page-actions .btn{width:100%}.sales-page .filter-form>*{width:100%}}
 </style>
 <main class="content sales-page" id="main-content">
-  <div class="page-intro anim"><div><h2>مدیریت فروش‌ها</h2><p>فروش به مشتریان، موجودی و بدهی‌ها را پیگیری کنید.</p></div><div class="page-actions"><a href="{{ route('sales.create') }}" class="btn btn-gradient"><i class="bi bi-plus-lg me-1"></i> ثبت فروش</a></div></div>
+  <div class="page-intro anim"><div><h2>مدیریت فروش‌ها</h2><p>فروش به مشتریان، موجودی و قرض‌ها را پیگیری کنید.</p></div><div class="page-actions"><a href="{{ route('sales.create') }}" class="btn btn-gradient"><i class="bi bi-plus-lg me-1"></i> ثبت فروش</a></div></div>
 
   @if(session('success') || session('error'))<div class="toast-container sales-toast"><div id="salesToast" class="toast baz-toast {{ session('error') ? 'toast-error' : 'toast-success' }}" role="status" aria-live="polite" data-bs-delay="6000"><div class="toast-body"><span class="toast-ico"><i class="bi {{ session('error') ? 'bi-exclamation-lg' : 'bi-check-lg' }}"></i></span><p>{{ session('success') ?? session('error') }}</p><button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="بستن"></button></div></div></div>@endif
   @if($errors->any())<div class="alert alert-danger alert-dismissible fade show" role="alert"><ul class="mb-0">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="بستن"></button></div>@endif
 
   <div class="row g-3 mb-3 anim">
     <div class="col-12 col-md-4"><div class="summary-card"><span class="summary-icon"><i class="bi bi-receipt"></i></span><div><div class="summary-label">همهٔ فروش‌ها</div><div class="summary-value">{{ number_format($saleCount) }}</div></div></div></div>
-    <div class="col-12 col-md-4"><div class="summary-card"><span class="summary-icon"><i class="bi bi-cash-coin"></i></span><div><div class="summary-label">بدهی باز (USD)</div><div class="summary-value">{{ number_format((float)$dueTotalUsd,2) }} $</div></div></div></div>
-    <div class="col-12 col-md-4"><div class="summary-card"><span class="summary-icon"><i class="bi bi-currency-exchange"></i></span><div><div class="summary-label">بدهی باز (AFN)</div><div class="summary-value">{{ number_format((float)$dueTotalAfn,2) }} ؋</div></div></div></div>
+    <div class="col-12 col-md-4"><div class="summary-card"><span class="summary-icon"><i class="bi bi-cash-coin"></i></span><div><div class="summary-label">قرض باز (USD)</div><div class="summary-value">{{ number_format((float)$dueTotalUsd,2) }} $</div></div></div></div>
+    <div class="col-12 col-md-4"><div class="summary-card"><span class="summary-icon"><i class="bi bi-currency-exchange"></i></span><div><div class="summary-label">قرض باز (AFN)</div><div class="summary-value">{{ number_format((float)$dueTotalAfn,2) }} ؋</div></div></div></div>
   </div>
 
   <section class="panel anim"><div class="panel-head flex-wrap gap-3"><div><h3>فهرست فروش‌ها</h3><p>نتایج: {{ $sales->total() }}</p></div>
     <form class="filter-form d-flex flex-wrap gap-2" method="GET" action="{{ route('all.sales') }}" role="search">
       <input class="form-control" type="search" name="search" value="{{ $search }}" placeholder="شماره، مشتری یا شعبه" aria-label="جستجوی فروش">
       <select class="form-select" name="currency" aria-label="واحد پول"><option value="">همهٔ ارزها</option><option value="USD" @selected(($filters['currency'] ?? '')==='USD')>USD</option><option value="AFN" @selected(($filters['currency'] ?? '')==='AFN')>AFN</option></select>
-      <select class="form-select" name="payment" aria-label="وضعیت پرداخت"><option value="">همهٔ پرداخت‌ها</option><option value="due" @selected(($filters['payment'] ?? '')==='due')>دارای بدهی</option><option value="paid" @selected(($filters['payment'] ?? '')==='paid')>تسویه‌شده</option></select>
+      <select class="form-select" name="payment" aria-label="وضعیت پرداخت"><option value="">همهٔ پرداخت‌ها</option><option value="due" @selected(($filters['payment'] ?? '')==='due')>دارای قرض</option><option value="paid" @selected(($filters['payment'] ?? '')==='paid')>تسویه‌شده</option></select>
       <button class="btn btn-soft" type="submit"><i class="bi bi-search"></i> جستجو</button>
     </form>
   </div>

@@ -43,6 +43,11 @@
         <span class="nav-label">مشتریان</span>
       </a>
 
+      <a class="nav-link" href="{{ route('all.dues') }}" data-nav="dues">
+        <span class="nav-icon"><i class="bi bi-wallet2"></i></span>
+        <span class="nav-label">قرضی‌ها</span>
+      </a>
+
       <a class="nav-link" href="{{ route('all.warehouses') }}" data-nav="warehouses">
         <span class="nav-icon"><i class="bi bi-building"></i></span>
         <span class="nav-label">گدام ها</span>
