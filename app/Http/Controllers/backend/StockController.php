@@ -30,20 +30,6 @@ class StockController extends Controller
         ]);
         $search = trim((string) ($filters['search'] ?? ''));
 
-        $stockQuery = Stock::query()->with(['product', 'warehouse', 'branch'])
-            ->when($search !== '', function ($query) use ($search) {
-                $query->where(function ($query) use ($search) {
-                    $query->whereHas('product', fn ($product) => $product->where('name', 'like', "%{$search}%")
-                        ->orWhere('barcode', 'like', "%{$search}%"))
-                        ->orWhereHas('warehouse', fn ($warehouse) => $warehouse->where('location', 'like', "%{$search}%"))
-                        ->orWhereHas('branch', fn ($branch) => $branch->where('name', 'like', "%{$search}%")
-                            ->orWhere('location', 'like', "%{$search}%"));
-                });
-            })
-            ->when($filters['warehouse_id'] ?? null, fn ($query, $id) => $query->where('warehouse_id', $id))
-            ->when($filters['branch_id'] ?? null, fn ($query, $id) => $query->where('branch_id', $id))
-            ->orderBy('product_id')->orderBy('warehouse_id')->orderBy('branch_id');
-
         $transferQuery = StockTransfer::query()->with(['product', 'fromWarehouse', 'fromBranch', 'toWarehouse', 'toBranch', 'sale'])
             ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($query) use ($search) {
@@ -69,19 +55,52 @@ class StockController extends Controller
             ->when($filters['transfer_location_type'] ?? null, function ($query, $type) {
                 $query->where(fn ($query) => $query->where('from_location_type', $type)->orWhere('to_location_type', $type));
             })
+            ->when($filters['warehouse_id'] ?? null, function ($query, $id) {
+                $query->where(fn ($q) => $q->where(fn ($from) => $from->where('from_location_type', 'warehouse')->where('from_location_id', $id))
+                    ->orWhere(fn ($to) => $to->where('to_location_type', 'warehouse')->where('to_location_id', $id)));
+            })
+            ->when($filters['branch_id'] ?? null, function ($query, $id) {
+                $query->where(fn ($q) => $q->where(fn ($from) => $from->where('from_location_type', 'branch')->where('from_location_id', $id))
+                    ->orWhere(fn ($to) => $to->where('to_location_type', 'branch')->where('to_location_id', $id)));
+            })
             ->orderByDesc('date')->orderByDesc('transfer_id');
 
         $products = Product::orderBy('name')->get();
+        $purchaseUnitCostsUsd = Product::purchaseUnitCostsUsd($products->pluck('product_id'));
+        $mainBranch = Branch::where('is_main', true)->first();
+        $inventoryQuantities = DB::table('stocks')->select('product_id')
+            ->selectRaw('COALESCE(SUM(CASE WHEN warehouse_id IS NOT NULL THEN quantity ELSE 0 END), 0) AS warehouse_quantity')
+            ->selectRaw('COALESCE(SUM(CASE WHEN branch_id = ? THEN quantity ELSE 0 END), 0) AS main_branch_quantity', [$mainBranch?->branch_id ?? 0])
+            ->groupBy('product_id')->get()->keyBy('product_id');
+        $inventoryProducts = $products->map(function (Product $product) use ($inventoryQuantities) {
+            $quantity = $inventoryQuantities->get($product->product_id);
+            return [
+                'product_id' => $product->product_id,
+                'name' => $product->name,
+                'barcode' => $product->barcode,
+                'category' => $product->category,
+                'brand' => $product->brand,
+                'description' => $product->description,
+                'sell_price' => (string) $product->sell_price,
+                'sell_currency' => $product->sell_currency,
+                'purchase_price_usd' => (string) ($purchaseUnitCostsUsd[$product->product_id] ?? ''),
+                'status' => $product->status,
+                'image' => $product->image ? asset('storage/'.$product->image) : null,
+                'created_at' => $product->created_at?->format('Y-m-d'),
+                'warehouse_quantity' => (string) ($quantity->warehouse_quantity ?? '0.000'),
+                'main_branch_quantity' => (string) ($quantity->main_branch_quantity ?? '0.000'),
+            ];
+        })->values();
         return view('user.backend.stock.index', [
-            'stocks' => $stockQuery->paginate(15)->withQueryString(),
             'transfers' => $transferQuery->paginate(10, ['*'], 'transfers_page')->withQueryString(),
             'products' => $products,
-            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
+            'purchaseUnitCostsUsd' => $purchaseUnitCostsUsd,
             'warehouses' => Warehouse::orderBy('location')->get(),
             'branches' => Branch::orderBy('name')->get(),
             'paymentAccounts' => app(\App\Services\AccountPosting::class)->mainPaymentAccounts(),
             'branchExpenseAccounts' => \App\Models\Account::with('branch')->whereNotNull('branch_id')->where('account_type', 'expense')->where('status', 'active')->get(),
-            'mainBranch' => Branch::where('is_main', true)->first(),
+            'mainBranch' => $mainBranch,
+            'inventoryProducts' => $inventoryProducts,
             'branchOptions' => Branch::orderBy('name')->get()->map(fn (Branch $branch) => [
                 'id' => $branch->branch_id,
                 'label' => trim($branch->name.' — '.$branch->location, ' —'),

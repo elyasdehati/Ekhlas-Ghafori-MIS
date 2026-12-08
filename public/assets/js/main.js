@@ -151,9 +151,13 @@
   if (!toastHost) {
     toastHost = document.createElement("div");
     toastHost.id = "toastContainer";
-    toastHost.className = "toast-container position-fixed bottom-0 end-0 p-3";
+    toastHost.className = "toast-container position-fixed top-0 p-3";
     document.body.appendChild(toastHost);
   }
+  toastHost.classList.remove("start-0");
+  toastHost.classList.add("position-fixed", "top-0", "end-0", "p-3");
+  toastHost.style.left = "auto";
+  toastHost.style.right = "0";
 
   var toastMeta = {
     success: { icon: "bi-check-lg", title: "انجام شد" },

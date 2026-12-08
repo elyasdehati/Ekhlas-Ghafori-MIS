@@ -9,6 +9,7 @@ use App\Models\PurchaseItem;
 use App\Models\Supplier;
 use App\Models\Warehouse;
 use App\Services\AccountPosting;
+use App\Services\ExchangeRateService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -43,6 +44,7 @@ class PurchaseController extends Controller
             'products' => $products,
             'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
             'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
+            'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
             'search' => $search,
         ]);
     }

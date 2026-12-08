@@ -24,15 +24,12 @@ class AccountController extends Controller
     {
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
-            'owner' => ['nullable', Rule::in(['main', 'branch'])],
             'status' => ['nullable', Rule::in(['active', 'inactive'])],
         ]);
         $accounts = Account::with('branch')
             ->when(($filters['search'] ?? '') !== '', fn ($q) => $q->where(fn ($sub) => $sub->where('name', 'like', '%'.$filters['search'].'%')->orWhere('account_code', 'like', '%'.$filters['search'].'%')))
-            ->when(($filters['owner'] ?? '') === 'main', fn ($q) => $q->whereNull('branch_id'))
-            ->when(($filters['owner'] ?? '') === 'branch', fn ($q) => $q->whereNotNull('branch_id'))
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
-            ->orderByRaw('branch_id IS NOT NULL')->orderBy('branch_id')->orderBy('account_id')->paginate(20)->withQueryString();
+            ->orderByRaw('branch_id IS NOT NULL')->orderBy('branch_id')->orderBy('account_id')->get();
         $rateInfo = app(ExchangeRateService::class)->saved();
         $rate = $rateInfo['rate'] ?? DB::table('financial_settings')->where('id', 1)->value('usd_to_afn_rate');
 
@@ -83,10 +80,54 @@ class AccountController extends Controller
             ->latest('transaction_date')->latest('transaction_id')->paginate(15)->withQueryString();
         $totals = $account->transactions()->selectRaw("currency, COALESCE(SUM(CASE WHEN category_type = 'income' THEN amount ELSE 0 END),0) as income_total, COALESCE(SUM(CASE WHEN category_type = 'expense' THEN amount ELSE 0 END),0) as expense_total")
             ->groupBy('currency')->get()->keyBy('currency');
+        if ($account->branch_id && $account->account_type === 'general') {
+            $operatingAccounts = Account::query()->where('branch_id', $account->branch_id)
+                ->whereIn('account_type', ['income', 'expense'])->get()->keyBy('account_type');
+            $incomeBalances = $operatingAccounts->get('income')?->balances() ?? ['USD' => '0.00', 'AFN' => '0.00'];
+            $expenseBalances = $operatingAccounts->get('expense')?->balances() ?? ['USD' => '0.00', 'AFN' => '0.00'];
+            $totals = collect();
+            foreach (['USD', 'AFN'] as $currency) {
+                $totals->put($currency, (object) [
+                    'income_total' => $incomeBalances[$currency],
+                    'expense_total' => $expenseBalances[$currency],
+                ]);
+            }
+        }
         $rateInfo = app(ExchangeRateService::class)->saved();
         $rate = (string) ($rateInfo['rate'] ?? '');
 
         return view('user.backend.account.show', compact('account', 'transactions', 'totals', 'filters', 'rate', 'rateInfo'));
+    }
+
+    public function deposit(Request $request, int $accountId)
+    {
+        $data = $request->validate([
+            'currency' => ['required', Rule::in(['USD', 'AFN'])],
+            'amount' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,15})(?:\\.\\d{1,2})?$/', 'gt:0'],
+            'transaction_date' => ['required', 'date'],
+            'description' => ['nullable', 'string', 'max:255'],
+        ], ['amount.gt' => 'مبلغ باید بیشتر از صفر باشد.']);
+
+        $account = DB::transaction(function () use ($accountId, $data) {
+            $account = Account::query()->whereKey($accountId)->where('status', 'active')->lockForUpdate()->firstOrFail();
+            $category = match ($account->account_type) {
+                'income' => 'income',
+                'expense' => 'expense',
+                default => 'adjustment',
+            };
+            AccountTransaction::create([
+                'account_id' => $account->account_id,
+                'direction' => 'in', 'category_type' => $category,
+                'amount' => $data['amount'], 'currency' => $data['currency'],
+                'transaction_date' => $data['transaction_date'],
+                'description' => $data['description'] ?: 'ثبت ورودی دستی در حساب',
+                'source_type' => 'manual_deposit', 'source_id' => $account->account_id,
+            ]);
+
+            return $account;
+        });
+
+        return redirect()->route('accounts.show', $account->account_id)->with('success', 'تراکنش حساب با موفقیت ثبت شد.');
     }
 
     public function update(Request $request, int $accountId)
@@ -131,6 +172,7 @@ class AccountController extends Controller
     {
         $data = $request->validate([
             'source_currency' => ['required', Rule::in(['USD', 'AFN'])],
+            'target_amount' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/', 'gt:0'],
             'source_amount' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/', 'gt:0'],
             'exchange_rate' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})?$/', 'gt:0'],
             'exchange_date' => ['required', 'date'],
@@ -170,7 +212,8 @@ class AccountController extends Controller
                     throw ValidationException::withMessages(['exchange_rate' => 'نرخ تبدیل تغییر کرده است؛ صفحه را تازه‌سازی کرده و مبلغ را دوباره بررسی کنید.']);
                 }
                 $operator = $source === 'USD' ? '*' : '/';
-                $targetAmount = DB::selectOne("SELECT CAST(ROUND(CAST(? AS DECIMAL(18,2)) {$operator} CAST(? AS DECIMAL(18,6)), 2) AS DECIMAL(18,2)) AS amount", [$data['source_amount'], $rate])->amount;
+                $calculatedAmount = DB::selectOne("SELECT CAST(ROUND(CAST(? AS DECIMAL(18,2)) {$operator} CAST(? AS DECIMAL(18,6)), 2) AS DECIMAL(18,2)) AS amount", [$data['source_amount'], $rate])->amount;
+                $targetAmount = $data['target_amount'] ?: $calculatedAmount;
                 if ($targetAmount === null || (string) $targetAmount === '0.00') {
                     throw ValidationException::withMessages(['source_amount' => 'مبلغ تبدیل‌شده پس از گرد کردن صفر می‌شود.']);
                 }
