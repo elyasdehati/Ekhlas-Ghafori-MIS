@@ -11,9 +11,6 @@
 
   var THEME_KEY = "bazario-theme";
   var SIDEBAR_KEY = "bazario-sidebar";
-  var RATE_KEY = "bazario-rate-cache";
-  var DEFAULT_RATE = 69.5;
-
   var faNumber = function (value) {
     return new Intl.NumberFormat("fa-IR").format(value);
   };
@@ -196,18 +193,14 @@
   }
 
   /* ---------------- Currency ---------------- */
+  var rateWrapper = qs(".currency-dropdown");
+  var rateValueEl = qs("[data-rate-value]");
   var rateState = {
-    rate: DEFAULT_RATE,
+    rate: rateValueEl && Number(rateValueEl.getAttribute("data-rate-value")) > 0
+      ? Number(rateValueEl.getAttribute("data-rate-value")) : null,
     direction: "usd-afn",
-    updatedAt: null
+    source: rateWrapper ? rateWrapper.getAttribute("data-rate-source") : "unavailable"
   };
-
-  var cached = null;
-  try { cached = JSON.parse(storeGet(RATE_KEY) || "null"); } catch (e) { cached = null; }
-  if (cached && typeof cached.rate === "number" && cached.rate > 0) {
-    rateState.rate = cached.rate;
-    rateState.updatedAt = cached.updatedAt || null;
-  }
 
   var converterFrom = qs("[data-exchange-from]");
   var converterTo = qs("[data-exchange-to]");
@@ -216,24 +209,13 @@
   var fromSym = qs("[data-from-sym]");
   var toSym = qs("[data-to-sym]");
   var swapBtn = qs("#exchangeSwap");
-  var refreshBtn = qs("[data-rate-refresh]");
+  var refreshButtons = qsa("[data-rate-refresh]");
   var updatedLabel = qs("[data-rate-updated]");
-
-  function relativeTime(ts) {
-    if (!ts) return "نرخ لحظه‌ای بازار";
-    var diff = Math.max(0, Date.now() - ts);
-    var min = Math.floor(diff / 60000);
-    if (min < 1) return "همین حالا به‌روز شد";
-    if (min < 60) return faNumber(min) + " دقیقه پیش به‌روز شد";
-    var hours = Math.floor(min / 60);
-    if (hours < 24) return faNumber(hours) + " ساعت پیش به‌روز شد";
-    return faNumber(Math.floor(hours / 24)) + " روز پیش به‌روز شد";
-  }
 
   function convertFromInput() {
     if (!converterFrom || !converterTo) return;
     var value = parseFloat(converterFrom.value);
-    if (isNaN(value) || value < 0) {
+    if (!rateState.rate || isNaN(value) || value < 0) {
       converterTo.value = "";
       return;
     }
@@ -258,13 +240,16 @@
   }
 
   function updateRateUI() {
-    var text = "۱ دلار = " + faRate(rateState.rate) + " افغانی";
+    var text = rateState.rate ? "۱ دلار = " + faRate(rateState.rate) + " افغانی" : "نرخ ارز در دسترس نیست";
     qsa("[data-rate-label]").forEach(function (el) { el.textContent = text; });
-    qsa("[data-rate-value]").forEach(function (el) { el.textContent = faRate(rateState.rate); });
-    qsa("[data-rate-afn]").forEach(function (el) { el.textContent = faRate(rateState.rate); });
-    if (updatedLabel) updatedLabel.textContent = relativeTime(rateState.updatedAt);
+    qsa("[data-rate-value]").forEach(function (el) {
+      el.textContent = rateState.rate ? faRate(rateState.rate) : "—";
+      el.setAttribute("data-rate-value", rateState.rate || "");
+    });
+    qsa("[data-rate-afn]").forEach(function (el) { el.textContent = rateState.rate ? faRate(rateState.rate) : "—"; });
+    if (rateWrapper) rateWrapper.setAttribute("data-rate-source", rateState.source || "unavailable");
     convertFromInput();
-    document.dispatchEvent(new CustomEvent("bazario:rate", { detail: { rate: rateState.rate } }));
+    document.dispatchEvent(new CustomEvent("bazario:rate", { detail: { rate: rateState.rate, source: rateState.source } }));
   }
 
   if (converterFrom) {
@@ -284,43 +269,58 @@
     });
   }
 
-  function fetchRate(manual) {
-    if (refreshBtn) {
-      refreshBtn.classList.add("spin");
-      refreshBtn.disabled = true;
-    }
-
-    fetch("https://open.er-api.com/v6/latest/USD", { cache: "no-store" })
+  function fetchRate(event) {
+    var sourceButton = event.currentTarget;
+    if (sourceButton.disabled) return;
+    refreshButtons.forEach(function (button) { button.classList.add("spin"); button.disabled = true; });
+    var tokenMeta = qs('meta[name="csrf-token"]');
+    var endpoint = sourceButton.getAttribute("data-rate-refresh-url");
+    fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "X-CSRF-TOKEN": tokenMeta ? tokenMeta.content : ""
+      },
+      body: "{}",
+      credentials: "same-origin"
+    })
       .then(function (res) {
-        if (!res.ok) throw new Error("network");
-        return res.json();
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            var failure = new Error(data.message || "نرخ از سرویس دریافت نشد؛ آخرین نرخ معتبر حفظ شده است.");
+            failure.saved = data.saved || null;
+            throw failure;
+          }
+          return data;
+        });
       })
       .then(function (data) {
-        var rate = data && data.rates && data.rates.AFN;
-        if (typeof rate !== "number" || rate <= 0) throw new Error("rate missing");
+        var rate = Number(data.rate);
+        if (!Number.isFinite(rate) || rate <= 0 || data.source !== "frankfurter") throw new Error("پاسخ API نرخ معتبر AFN نداشت؛ نرخ قبلی حفظ شد.");
         rateState.rate = rate;
-        rateState.updatedAt = Date.now();
-        storeSet(RATE_KEY, JSON.stringify({ rate: rate, updatedAt: rateState.updatedAt }));
+        rateState.source = data.source;
+        if (updatedLabel) updatedLabel.textContent = data.source_label || "منبع: Frankfurter";
         updateRateUI();
-        if (manual) toast("نرخ ارز به‌روز شد: ۱ دلار = " + faRate(rate) + " افغانی.", "success", "نرخ به‌روز شد");
+        toast("نرخ معتبر USD/AFN از Frankfurter ذخیره و به‌روز شد.", "success", "نرخ به‌روز شد");
       })
-      .catch(function () {
-        if (manual) toast("دسترسی به سرویس نرخ ارز ممکن نشد. آخرین نرخ ذخیره‌شده نمایش داده می‌شود.", "warning", "نرخ آفلاین");
+      .catch(function (error) {
+        if (error.saved && Number(error.saved.rate) > 0) {
+          rateState.rate = Number(error.saved.rate);
+          rateState.source = error.saved.source || rateState.source;
+          updateRateUI();
+        }
+        if (updatedLabel) updatedLabel.textContent = (error.saved && error.saved.source_label ? error.saved.source_label : "آخرین نرخ ذخیره‌شده") + " · به‌روزرسانی ناموفق بود";
+        toast(error.message || "نرخ جدید دریافت نشد؛ آخرین نرخ معتبر حفظ شده است.", "warning", "نرخ به‌روز نشد");
       })
       .then(function () {
-        if (refreshBtn) {
-          refreshBtn.classList.remove("spin");
-          refreshBtn.disabled = false;
-        }
+        refreshButtons.forEach(function (button) { button.classList.remove("spin"); button.disabled = false; });
       });
   }
 
-  if (refreshBtn) refreshBtn.addEventListener("click", function () { fetchRate(true); });
+  refreshButtons.forEach(function (button) { button.addEventListener("click", fetchRate); });
   setCurrencyUI();
   updateRateUI();
-  if (updatedLabel && rateState.updatedAt) updatedLabel.textContent = relativeTime(rateState.updatedAt);
-  window.setTimeout(function () { fetchRate(false); }, 800);
-  window.setInterval(function () { if (updatedLabel) updatedLabel.textContent = relativeTime(rateState.updatedAt); }, 60000);
 
   /* ---------------- Logout ---------------- */
   var logoutMarkup =

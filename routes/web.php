@@ -134,6 +134,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/', 'index')->name('index');
         Route::post('/', 'store')->name('store');
         Route::get('/transactions', 'transactions')->name('transactions');
+        Route::post('/exchange-rate/refresh', 'refreshExchangeRate')->middleware('throttle:4,1')->name('exchange-rate.refresh');
         Route::patch('/exchange-rate', 'updateExchangeRate')->name('exchange-rate.update');
         Route::get('/{accountId}', 'show')->name('show');
         Route::post('/{accountId}/exchange', 'exchange')->name('exchange');

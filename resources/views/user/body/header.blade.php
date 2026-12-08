@@ -20,7 +20,7 @@
         <kbd class="search-kbd">/</kbd>
     </form>
 
-    <div class="dropdown currency-dropdown">
+    <div class="dropdown currency-dropdown" data-rate-source="{{ $converterRate['source'] ?? 'unavailable' }}">
         <button class="currency-pill" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="باز کردن تبدیل ارز">
         <span class="live-dot"></span>
         <span class="currency-pair">
@@ -28,18 +28,20 @@
             <i class="bi bi-arrow-left-right"></i>
             <span class="cur-sym cur-afn">؋</span>
         </span>
-        <span class="rate-text" data-rate-label>۱ دلار = ۶۹٫۵۰ افغانی</span>
+        <span class="rate-text" data-rate-label>۱ دلار = {{ isset($converterRate['rate']) ? \App\Support\MoneyFormatter::format($converterRate['rate']) : '—' }} افغانی</span>
         <i class="bi bi-chevron-down"></i>
         </button>
         <div class="dropdown-menu dropdown-menu-end exchange-menu">
         <div class="exchange-head">
             <div>
             <strong>تبدیل ارز</strong>
-            <small data-rate-updated>نرخ لحظه‌ای بازار</small>
+            <small data-rate-updated>{{ $converterRate['source_label'] ?? 'نرخ در دسترس نیست' }}</small>
             </div>
-            <button class="icon-btn sm" type="button" data-rate-refresh aria-label="به‌روزرسانی نرخ ارز">
+            @if(auth()->user()?->is_admin)
+            <button class="icon-btn sm" type="button" data-rate-refresh data-rate-refresh-url="{{ route('accounts.exchange-rate.refresh') }}" aria-label="دریافت نرخ جدید از Frankfurter">
             <i class="bi bi-arrow-clockwise"></i>
             </button>
+            @endif
         </div>
         <div class="exchange-row">
             <span class="exchange-currency">
@@ -56,10 +58,10 @@
             <span class="cur-sym cur-afn" data-to-sym>؋</span>
             <span data-to-code>افغانی</span>
             </span>
-            <input type="number" data-exchange-to value="6950" readonly aria-label="مبلغ تبدیل‌شده">
+            <input type="number" data-exchange-to value="" readonly aria-label="مبلغ تبدیل‌شده">
         </div>
         <div class="exchange-foot">
-            <span>۱ دلار = <strong data-rate-value>۶۹٫۵۰</strong> افغانی</span>
+            <span>۱ دلار = <strong data-rate-value="{{ $converterRate['rate'] ?? '' }}">{{ isset($converterRate['rate']) ? \App\Support\MoneyFormatter::format($converterRate['rate']) : '—' }}</strong> افغانی</span>
             <span class="live-dot"></span>
         </div>
         </div>

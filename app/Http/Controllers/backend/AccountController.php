@@ -8,6 +8,7 @@ use App\Models\AccountExchange;
 use App\Models\AccountTransaction;
 use App\Models\Branch;
 use App\Support\MoneyFormatter;
+use App\Services\ExchangeRateService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -32,11 +33,12 @@ class AccountController extends Controller
             ->when(($filters['owner'] ?? '') === 'branch', fn ($q) => $q->whereNotNull('branch_id'))
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
             ->orderByRaw('branch_id IS NOT NULL')->orderBy('branch_id')->orderBy('account_id')->paginate(20)->withQueryString();
-        $rate = DB::table('financial_settings')->where('id', 1)->value('usd_to_afn_rate') ?? '69.500000';
+        $rateInfo = app(ExchangeRateService::class)->saved();
+        $rate = $rateInfo['rate'] ?? DB::table('financial_settings')->where('id', 1)->value('usd_to_afn_rate');
 
         return view('user.backend.account.index', [
             'accounts' => $accounts, 'branches' => Branch::orderBy('name')->get(), 'filters' => $filters,
-            'exchangeRate' => (string) $rate,
+            'exchangeRate' => (string) ($rate ?? ''), 'exchangeRateSource' => $rateInfo['source_label'] ?? 'نرخ ذخیره‌شده در دسترس نیست',
         ]);
     }
 
@@ -81,9 +83,10 @@ class AccountController extends Controller
             ->latest('transaction_date')->latest('transaction_id')->paginate(15)->withQueryString();
         $totals = $account->transactions()->selectRaw("currency, COALESCE(SUM(CASE WHEN category_type = 'income' THEN amount ELSE 0 END),0) as income_total, COALESCE(SUM(CASE WHEN category_type = 'expense' THEN amount ELSE 0 END),0) as expense_total")
             ->groupBy('currency')->get()->keyBy('currency');
-        $rate = (string) (DB::table('financial_settings')->where('id', 1)->value('usd_to_afn_rate') ?? '69.500000');
+        $rateInfo = app(ExchangeRateService::class)->saved();
+        $rate = (string) ($rateInfo['rate'] ?? '');
 
-        return view('user.backend.account.show', compact('account', 'transactions', 'totals', 'filters', 'rate'));
+        return view('user.backend.account.show', compact('account', 'transactions', 'totals', 'filters', 'rate', 'rateInfo'));
     }
 
     public function update(Request $request, int $accountId)
@@ -104,9 +107,24 @@ class AccountController extends Controller
             'usd_to_afn_rate.gt' => 'نرخ تبدیل باید بیشتر از صفر باشد.',
         ]);
         DB::table('financial_settings')->where('id', 1)->update([
-            'usd_to_afn_rate' => $data['usd_to_afn_rate'], 'updated_by' => $request->user()->id, 'updated_at' => now(),
+            'usd_to_afn_rate' => $data['usd_to_afn_rate'], 'rate_source' => 'manual', 'rate_date' => null,
+            'updated_by' => $request->user()->id, 'updated_at' => now(),
         ]);
         return redirect()->route('accounts.index')->with('success', 'نرخ تبدیل به‌روز شد. نرخ تراکنش‌های قبلی تغییر نمی‌کند.');
+    }
+
+    public function refreshExchangeRate(Request $request, ExchangeRateService $rates)
+    {
+        abort_unless($request->user()?->is_admin, 403);
+
+        try {
+            return response()->json($rates->refresh());
+        } catch (ValidationException $exception) {
+            return response()->json([
+                'message' => $exception->errors()['exchange_rate'][0] ?? 'نرخ دریافت نشد؛ آخرین نرخ معتبر حفظ شده است.',
+                'saved' => $rates->saved(),
+            ], 503);
+        }
     }
 
     public function exchange(Request $request, int $accountId)
