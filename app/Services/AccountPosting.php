@@ -1,0 +1,197 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Account;
+use App\Models\AccountTransaction;
+use App\Models\Due;
+use App\Models\Expense;
+use App\Models\Purchase;
+use App\Models\Sale;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class AccountPosting
+{
+    public function mainPaymentAccounts()
+    {
+        return Account::query()->whereNull('branch_id')->whereIn('account_type', ['cash', 'bank'])
+            ->where('status', 'active')->orderBy('account_type')->orderBy('name')->get();
+    }
+
+    public function validMainPaymentAccount(int|string|null $id): bool
+    {
+        return $id !== null && Account::query()->where('account_id', $id)->whereNull('branch_id')
+            ->whereIn('account_type', ['cash', 'bank'])->where('status', 'active')->exists();
+    }
+
+    public function branchExpenseAccounts(int $branchId)
+    {
+        return Account::query()->where('branch_id', $branchId)->where('account_type', 'expense')
+            ->where('status', 'active')->orderBy('name')->get();
+    }
+
+    public function recordSale(Sale $sale, ?int $paymentAccountId, ?int $branchExpenseAccountId = null): void
+    {
+        $overpaid = DB::selectOne('SELECT CAST(? AS DECIMAL(18,2)) > CAST(? AS DECIMAL(18,2)) AS overpaid', [(string) $sale->amount_paid, (string) $sale->total_amount])->overpaid;
+        if ($overpaid) throw ValidationException::withMessages(['amount_paid' => 'مبلغ دریافتی نمی‌تواند از مجموع فروش بیشتر باشد.']);
+        $receivable = $this->controlAccount('receivables');
+        $total = (string) $sale->total_amount;
+        $paid = (string) $sale->amount_paid;
+        $date = $sale->sale_date;
+        $this->post($receivable, 'in', 'income', $total, $sale->currency, 'sale_receivable', $sale->sale_id, $date, 'قرض فروش #'.$sale->sale_id);
+
+        $applied = $this->minDecimal($paid, $total);
+        if ($applied !== '0.00') {
+            $cash = $this->paymentAccount($paymentAccountId);
+            $this->post($cash, 'in', 'adjustment', $paid, $sale->currency, 'sale_payment_cash', $sale->sale_id, $date, 'پرداخت هنگام ثبت فروش #'.$sale->sale_id);
+            $this->post($receivable, 'out', 'adjustment', $applied, $sale->currency, 'sale_payment_receivable', $sale->sale_id, $date, 'کاهش قرض فروش #'.$sale->sale_id);
+        }
+
+        if ($sale->sale_type === 'BRANCH') {
+            $branchExpense = Account::query()->where('account_id', $branchExpenseAccountId)
+                ->where('branch_id', $sale->buyer_branch_id)->where('account_type', 'expense')
+                ->where('status', 'active')->first();
+            if (! $branchExpense) {
+                throw ValidationException::withMessages(['branch_account_id' => 'حساب مصارف فعال متعلق به شعبهٔ خریدار را انتخاب کنید.']);
+            }
+            $this->post($branchExpense, 'in', 'expense', $total, $sale->currency, 'branch_sale_expense', $sale->sale_id, $date, 'خرید محصول از فروشگاه اصلی · فروش #'.$sale->sale_id);
+        }
+        $sale->financially_posted = true;
+        $sale->save();
+    }
+
+    public function collectSalePayment(Sale $sale, int $paymentAccountId, string $amount, string $date): void
+    {
+        $cash = $this->paymentAccount($paymentAccountId);
+        $receivable = $this->controlAccount('receivables');
+        $this->post($cash, 'in', 'adjustment', $amount, $sale->currency, 'sale_payment_cash', $sale->sale_id, $date, 'دریافت پرداخت فروش #'.$sale->sale_id);
+    }
+
+    public function adjustSaleReceivable(Sale $sale, string $oldDue, string $newDue, string $date): void
+    {
+        $this->adjustControlBalance('receivables', $oldDue, $newDue, $sale->currency, 'sale_edit_adjustment', $sale->sale_id, $date, 'تعدیل ماندهٔ فروش #'.$sale->sale_id);
+    }
+
+    public function initializeLegacySaleReceivable(Sale $sale): void
+    {
+        $this->post($this->controlAccount('receivables'), 'in', 'income', (string) $sale->due_amount, $sale->currency,
+            'sale_receivable', $sale->sale_id, $sale->sale_date, 'قرض فروش #'.$sale->sale_id);
+        $sale->financially_posted = true;
+        $sale->save();
+    }
+
+    public function recordPurchase(Purchase $purchase, ?int $paymentAccountId): void
+    {
+        $payables = $this->controlAccount('payables');
+        $this->post($payables, 'in', 'expense', (string) $purchase->total_cost, 'USD', 'purchase_payable', $purchase->purchase_id, $purchase->date, 'بدهی خرید #'.$purchase->purchase_id);
+        $paid = (string) $purchase->amount_paid;
+        if ($paid !== '0.00') $this->payPurchase($purchase, $paymentAccountId, $paid, $purchase->date);
+        $purchase->financially_posted = true;
+        $purchase->save();
+    }
+
+    public function payPurchase(Purchase $purchase, ?int $paymentAccountId, string $amount, string $date): void
+    {
+        $cash = $this->paymentAccount($paymentAccountId);
+        $payables = $this->controlAccount('payables');
+        $this->assertFunds($cash, 'USD', $amount);
+        $this->post($cash, 'out', 'adjustment', $amount, 'USD', 'purchase_payment_cash', $purchase->purchase_id, $date, 'پرداخت خرید #'.$purchase->purchase_id);
+        $this->post($payables, 'out', 'adjustment', $amount, 'USD', 'purchase_payment_payable', $purchase->purchase_id, $date, 'پرداخت بدهی خرید #'.$purchase->purchase_id);
+    }
+
+    public function adjustPurchasePayable(Purchase $purchase, string $oldTotal, string $newTotal, string $date): void
+    {
+        $this->adjustControlBalance('payables', $oldTotal, $newTotal, 'USD', 'purchase_edit_adjustment', $purchase->purchase_id, $date, 'تعدیل خرید #'.$purchase->purchase_id);
+    }
+
+    public function reversePurchasePayable(Purchase $purchase, ?string $amount = null): void
+    {
+        $this->post($this->controlAccount('payables'), 'out', 'adjustment', $amount ?? (string) $purchase->total_cost, 'USD', 'purchase_reversal', $purchase->purchase_id, now(), 'برگشت بدهی خرید #'.$purchase->purchase_id);
+    }
+
+    public function recordDue(Due $due, ?int $paymentAccountId): void
+    {
+        $receivable = $this->controlAccount('receivables');
+        $this->post($receivable, 'in', 'adjustment', (string) $due->amount, $due->currency, 'due_receivable', $due->id, now(), 'قرض متفرقه: '.$due->title);
+        $paid = (string) $due->amount_paid;
+        if ($paid !== '0.00') {
+            $cash = $this->paymentAccount($paymentAccountId);
+            $this->post($cash, 'in', 'adjustment', $paid, $due->currency, 'due_payment_cash', $due->id, now(), 'دریافت هنگام ثبت قرض: '.$due->title);
+            $this->post($receivable, 'out', 'adjustment', $this->minDecimal($paid, (string) $due->amount), $due->currency, 'due_payment_receivable', $due->id, now(), 'کاهش قرض: '.$due->title);
+        }
+        $due->financially_posted = true;
+        $due->save();
+    }
+
+    public function collectDuePayment(Due $due, int $paymentAccountId, string $amount, string $date): void
+    {
+        $cash = $this->paymentAccount($paymentAccountId);
+        $receivable = $this->controlAccount('receivables');
+        $this->post($cash, 'in', 'adjustment', $amount, $due->currency, 'due_payment_cash', $due->id, $date, 'دریافت قرض: '.$due->title);
+        $this->post($receivable, 'out', 'adjustment', $amount, $due->currency, 'due_payment_receivable', $due->id, $date, 'کاهش قرض: '.$due->title);
+    }
+
+    public function adjustDueReceivable(Due $due, string $oldDue, string $newDue): void
+    {
+        $this->adjustControlBalance('receivables', $oldDue, $newDue, $due->currency, 'due_edit_adjustment', $due->id, now(), 'تعدیل قرض: '.$due->title);
+    }
+
+    public function recordExpense(Expense $expense, ?int $accountId): void
+    {
+        $cash = $this->paymentAccount($accountId);
+        $this->assertFunds($cash, $expense->currency, (string) $expense->amount);
+        $this->post($cash, 'out', 'expense', (string) $expense->amount, $expense->currency, 'expense', $expense->id, $expense->expense_date, $expense->title);
+    }
+
+    public function reverseExpense(Expense $expense): void
+    {
+        $account = Account::findOrFail($expense->account_id);
+        $this->post($account, 'in', 'adjustment', (string) $expense->amount, $expense->currency, 'expense_reversal', $expense->id, now(), 'برگشت مصرف: '.$expense->title);
+    }
+
+    private function controlAccount(string $type): Account
+    {
+        return Account::query()->whereNull('branch_id')->where('account_type', $type)->where('status', 'active')->first()
+            ?? throw ValidationException::withMessages(['account' => 'حساب پیش‌فرض فروشگاه اصلی برای '.$type.' پیدا نشد.']);
+    }
+
+    private function paymentAccount(?int $id): Account
+    {
+        $account = $id ? Account::query()->where('account_id', $id)->whereNull('branch_id')
+            ->whereIn('account_type', ['cash', 'bank'])->where('status', 'active')->first() : null;
+        return $account ?? throw ValidationException::withMessages(['payment_account_id' => 'حساب فعال نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
+    }
+
+    private function post(Account $account, string $direction, string $category, string $amount, string $currency, string $sourceType, int $sourceId, mixed $date, string $description): void
+    {
+        AccountTransaction::create([
+            'account_id' => $account->account_id, 'direction' => $direction, 'category_type' => $category,
+            'amount' => $amount, 'currency' => $currency, 'transaction_date' => $date,
+            'description' => $description, 'source_type' => $sourceType, 'source_id' => $sourceId,
+        ]);
+    }
+
+    private function adjustControlBalance(string $type, string $old, string $new, string $currency, string $source, int $sourceId, mixed $date, string $description): void
+    {
+        $comparison = DB::selectOne('SELECT CAST(? AS DECIMAL(18,2)) >= CAST(? AS DECIMAL(18,2)) AS is_increase', [$new, $old])->is_increase;
+        $difference = DB::selectOne('SELECT ABS(CAST(? AS DECIMAL(18,2)) - CAST(? AS DECIMAL(18,2))) AS amount', [$new, $old])->amount;
+        if ((string) $difference === '0.00' || (string) $difference === '0') return;
+        $this->post($this->controlAccount($type), $comparison ? 'in' : 'out', 'adjustment', (string) $difference, $currency, $source, $sourceId, $date, $description);
+    }
+
+    private function assertFunds(Account $account, string $currency, string $amount): void
+    {
+        $column = $currency === 'USD' ? 'opening_balance_usd' : 'opening_balance_afn';
+        $hasFunds = DB::table('accounts')->where('account_id', $account->account_id)->whereRaw(
+            "{$column} + COALESCE((SELECT SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END) FROM account_transactions WHERE account_id = accounts.account_id AND currency = ?), 0) >= ?",
+            [$currency, $amount]
+        )->exists();
+        if (! $hasFunds) throw ValidationException::withMessages(['payment_account_id' => 'ماندهٔ حساب برای این پرداخت کافی نیست.']);
+    }
+
+    private function minDecimal(string $left, string $right): string
+    {
+        return DB::selectOne('SELECT LEAST(CAST(? AS DECIMAL(18,2)), CAST(? AS DECIMAL(18,2))) AS amount', [$left, $right])->amount;
+    }
+}

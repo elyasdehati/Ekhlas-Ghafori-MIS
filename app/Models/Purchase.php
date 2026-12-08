@@ -18,6 +18,8 @@ class Purchase extends Model
         'shipping_cost' => 'decimal:2',
         'other_costs' => 'decimal:2',
         'total_cost' => 'decimal:2',
+        'amount_paid' => 'decimal:2',
+        'financially_posted' => 'boolean',
         'stock_updated_at' => 'datetime',
     ];
 

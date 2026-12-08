@@ -10,6 +10,7 @@ use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\Stock;
 use App\Models\Warehouse;
+use App\Services\AccountPosting;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -61,6 +62,7 @@ class SaleController extends Controller
             'customers' => Customer::orderBy('name')->get(),
             'mainBranch' => Branch::where('is_main', true)->first(),
             'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
+            'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
         ]);
     }
 
@@ -116,19 +118,12 @@ class SaleController extends Controller
                 $itemsToCreate = [];
                 $totalMinor = '0';
                 $costMinor = '0';
-                $pricingExchangeRate = $data['currency'] === 'USD' ? '1000000' : $this->toScaledInteger($data['exchange_rate'], 6);
                 foreach ($data['items'] as $index => $item) {
                     $productId = (int) $item['product_id'];
                     $quantityScaled = $this->toScaledInteger($item['quantity'], 3);
                     $unitPriceScaled = $this->toScaledInteger($item['unit_price'], 4);
                     $lineTotal = $this->lineAmountMinor($quantityScaled, $unitPriceScaled);
                     $unitCostUsd = $this->weightedPurchaseCost($productId);
-                    $unitPriceUsd = $data['currency'] === 'USD'
-                        ? $unitPriceScaled
-                        : $this->divideRounded($this->bigMultiply($unitPriceScaled, '1000000'), $pricingExchangeRate);
-                    if ($this->bigCompare($unitPriceUsd, $unitCostUsd) < 0) {
-                        throw ValidationException::withMessages(["items.{$index}.unit_price" => 'قیمت فروش از قیمت واحد خرید کمتر است و این فروش باعث ضرر می‌شود.']);
-                    }
                     $lineCostUsd = $this->lineAmountMinor($quantityScaled, $unitCostUsd);
                     $lineCost = $data['currency'] === 'USD'
                         ? $lineCostUsd
@@ -197,6 +192,8 @@ class SaleController extends Controller
                     }
                 }
 
+                app(AccountPosting::class)->recordSale($sale, !empty($data['payment_account_id']) ? (int) $data['payment_account_id'] : null);
+
                 return false;
             }, 3);
         } catch (QueryException $exception) {
@@ -215,7 +212,7 @@ class SaleController extends Controller
             ->findOrFail($saleId);
         $this->decorateSaleFinancials($sale);
 
-        return view('user.backend.sale.show', compact('sale'));
+        return view('user.backend.sale.show', ['sale' => $sale, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts()]);
     }
 
     public function EditSale(int $saleId)
@@ -228,6 +225,7 @@ class SaleController extends Controller
             'products' => $products,
             'customers' => Customer::orderBy('name')->get(),
             'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
+            'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
         ]);
     }
 
@@ -239,6 +237,7 @@ class SaleController extends Controller
             'exchange_rate' => [$request->input('currency') === 'AFN' ? 'required' : 'nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,11})(?:\\.\\d{1,6})?$/', 'gt:0'],
             'sale_date' => ['required', 'date'],
             'amount_paid' => ['nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,15})(?:\\.\\d{1,2})?$/', 'gte:0'],
+            'payment_account_id' => ['nullable', 'integer', Rule::exists('accounts', 'account_id')],
             'items' => ['required', 'array', 'min:1', 'max:100'],
             'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'product_id')->where('status', 'active')],
             'items.*.quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,14})(?:\\.\\d{1,3})?$/', 'gt:0'],
@@ -250,6 +249,11 @@ class SaleController extends Controller
             if ($sale->sale_type !== 'CUSTOMER' || $sale->stock_transfer_id) {
                 throw ValidationException::withMessages(['sale' => 'فقط فروش مستقیم به مشتری از این صفحه قابل ویرایش است.']);
             }
+            if ($sale->financially_posted && $saleData['currency'] !== $sale->currency) throw ValidationException::withMessages(['currency' => 'ارز فروش پس از ثبت مالی قابل تغییر نیست.']);
+            $oldDue = (string) $sale->due_amount;
+            $oldPaid = $this->toScaledInteger((string) $sale->amount_paid, 2);
+            $legacyPaid = $oldPaid;
+            if ($this->bigCompare($this->toScaledInteger($saleData['amount_paid'] ?? '0', 2), $oldPaid) < 0) throw ValidationException::withMessages(['amount_paid' => 'مبلغ پرداخت‌شده را نمی‌توان در ویرایش کاهش داد؛ از پرداخت‌های ثبت‌شده استفاده کنید.']);
 
             $locationType = $sale->branch_id ? 'branch' : 'warehouse';
             $locationId = (int) ($sale->branch_id ?: $sale->warehouse_id);
@@ -293,11 +297,6 @@ class SaleController extends Controller
                 $quantity = $this->toScaledInteger($item['quantity'], 3);
                 $unitPrice = $this->toScaledInteger($item['unit_price'], 4);
                 $unitCostUsd = $this->weightedPurchaseCost($productId);
-                $unitPriceUsd = $saleData['currency'] === 'USD' ? $unitPrice
-                    : $this->divideRounded($this->bigMultiply($unitPrice, '1000000'), $exchangeRate);
-                if ($this->bigCompare($unitPriceUsd, $unitCostUsd) < 0) {
-                    throw ValidationException::withMessages(["items.{$index}.unit_price" => 'قیمت فروش از قیمت واحد خرید کمتر است و این فروش باعث ضرر می‌شود.']);
-                }
                 $lineTotal = $this->lineAmountMinor($quantity, $unitPrice);
                 $costUsd = $this->lineAmountMinor($quantity, $unitCostUsd);
                 $lineCost = $saleData['currency'] === 'USD' ? $costUsd
@@ -311,6 +310,7 @@ class SaleController extends Controller
                 ];
             }
             $paid = $this->toScaledInteger($saleData['amount_paid'] ?? '0', 2);
+            if ($this->bigCompare($paid, $totalMinor) > 0) throw ValidationException::withMessages(['amount_paid' => 'مبلغ پرداخت‌شده نمی‌تواند از مجموع فروش بیشتر باشد.']);
             $due = $this->bigCompare($paid, $totalMinor) > 0 ? '0' : $this->bigSubtract($totalMinor, $paid);
 
             foreach ($stockChanges as $productId => [$stock, $quantity]) {
@@ -330,6 +330,23 @@ class SaleController extends Controller
             foreach ($itemsToCreate as $item) {
                 $sale->items()->create($item);
             }
+            $posting = app(AccountPosting::class);
+            $newPaid = $this->toScaledInteger((string) $sale->amount_paid, 2);
+            if (! $sale->financially_posted) {
+                $posting->initializeLegacySaleReceivable($sale);
+                $addedPaid = $this->bigSubtract($newPaid, $legacyPaid);
+                if ($addedPaid !== '0') {
+                    if (! $posting->validMainPaymentAccount($saleData['payment_account_id'] ?? null)) throw ValidationException::withMessages(['payment_account_id' => 'برای پرداخت افزوده‌شده، حساب نقد یا بانک را انتخاب کنید.']);
+                    $posting->collectSalePayment($sale, (int) $saleData['payment_account_id'], $this->formatMinor($addedPaid), $saleData['sale_date']);
+                }
+            } else {
+                $addedPaid = $this->bigSubtract($newPaid, $oldPaid);
+                if ($addedPaid !== '0') {
+                    if (! $posting->validMainPaymentAccount($saleData['payment_account_id'] ?? null)) throw ValidationException::withMessages(['payment_account_id' => 'برای پرداخت افزوده‌شده، حساب نقد یا بانک را انتخاب کنید.']);
+                    $posting->collectSalePayment($sale, (int) $saleData['payment_account_id'], $this->formatMinor($addedPaid), $saleData['sale_date']);
+                }
+                $posting->adjustSaleReceivable($sale, $oldDue, (string) $sale->due_amount, $saleData['sale_date']);
+            }
         }, 3);
 
         return redirect()->route('sales.show', $saleId)->with('success', 'فروش و موجودی به‌روز شد.');
@@ -342,6 +359,7 @@ class SaleController extends Controller
             if ($sale->sale_type !== 'CUSTOMER' || $sale->stock_transfer_id) {
                 throw ValidationException::withMessages(['sale' => 'از این صفحه فقط می‌توان فروش مستقیم به مشتری را حذف کرد.']);
             }
+            if ((float) $sale->amount_paid > 0) throw ValidationException::withMessages(['sale' => 'فروش دارای دریافت ثبت‌شده را حذف نکنید؛ سابقهٔ مالی باید حفظ شود.']);
             $locationType = $sale->branch_id ? 'branch' : 'warehouse';
             $locationId = (int) ($sale->branch_id ?: $sale->warehouse_id);
             if (! $locationId) {
@@ -363,6 +381,7 @@ class SaleController extends Controller
                 $stock->quantity = $this->formatScaled($newQuantity, 3);
                 $stock->save();
             }
+            if ($sale->financially_posted) app(AccountPosting::class)->adjustSaleReceivable($sale, (string) $sale->due_amount, '0.00', now());
             $sale->delete();
         }, 3);
 
@@ -382,12 +401,6 @@ class SaleController extends Controller
         $paid = $this->toScaledInteger($data['amount_paid'] ?? '0', 2);
         $exchangeRate = $data['currency'] === 'USD' ? '1000000' : $this->toScaledInteger($data['exchange_rate'], 6);
         $unitCostUsd = $this->weightedPurchaseCost((int) $transfer->product_id);
-        $unitPriceUsd = $data['currency'] === 'USD'
-            ? $unitPrice
-            : $this->divideRounded($this->bigMultiply($unitPrice, '1000000'), $exchangeRate);
-        if ($this->bigCompare($unitPriceUsd, $unitCostUsd) < 0) {
-            throw ValidationException::withMessages(['unit_price' => 'قیمت فروش از قیمت واحد خرید کمتر است و این فروش باعث ضرر می‌شود.']);
-        }
         $costUsd = $this->lineAmountMinor($quantity, $unitCostUsd);
         $cost = $data['currency'] === 'USD' ? $costUsd : $this->divideRounded($this->bigMultiply($costUsd, $exchangeRate), '1000000');
 
@@ -414,17 +427,28 @@ class SaleController extends Controller
     {
         $data = $request->validate([
             'payment_amount' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/', 'gt:0'],
+            'payment_account_id' => ['required', 'integer', Rule::exists('accounts', 'account_id')],
+            'payment_date' => ['required', 'date'],
         ], ['payment_amount.gt' => 'مبلغ پرداخت باید بیشتر از صفر باشد.']);
+        $posting = app(AccountPosting::class);
+        if (! $posting->validMainPaymentAccount($data['payment_account_id'])) throw ValidationException::withMessages(['payment_account_id' => 'حساب فعال نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
         $paymentMinor = $this->toScaledInteger($data['payment_amount'], 2);
         if ($paymentMinor === '0') {
             throw ValidationException::withMessages(['payment_amount' => 'مبلغ پرداخت باید بیشتر از صفر باشد.']);
         }
 
-        DB::transaction(function () use ($saleId, $paymentMinor) {
+        DB::transaction(function () use ($saleId, $paymentMinor, $data, $posting) {
             $sale = Sale::where('sale_id', $saleId)->lockForUpdate()->firstOrFail();
+            if ($sale->sale_type !== 'CUSTOMER') throw ValidationException::withMessages(['sale' => 'دریافت فقط برای فروش مشتری ثبت می‌شود.']);
             $sale->load('items');
             [$totalMinor, $costMinor] = $this->calculateSaleItemTotals($sale);
+            $oldDue = (string) $sale->due_amount;
+            if (! $sale->financially_posted) {
+                $posting->adjustSaleReceivable($sale, '0.00', $oldDue, $data['payment_date']);
+                $sale->financially_posted = true;
+            }
             $currentPaidMinor = $this->toScaledInteger($sale->amount_paid, 2);
+            if ($this->bigCompare($paymentMinor, $this->toScaledInteger((string) $sale->due_amount, 2)) > 0) throw ValidationException::withMessages(['payment_amount' => 'مبلغ دریافت از ماندهٔ فروش بیشتر است.']);
             $newPaidMinor = $this->bigAdd($currentPaidMinor, $paymentMinor);
             $sale->amount_paid = $this->formatMinor($newPaidMinor);
             $sale->due_amount = $this->formatMinor($this->bigCompare($newPaidMinor, $totalMinor) >= 0
@@ -432,6 +456,8 @@ class SaleController extends Controller
                 : $this->bigSubtract($totalMinor, $newPaidMinor));
             $sale->profit_loss = $this->formatSignedMinor($this->signedDifference($totalMinor, $costMinor));
             $sale->save();
+            $posting->collectSalePayment($sale, (int) $data['payment_account_id'], $data['payment_amount'], $data['payment_date']);
+            $posting->adjustSaleReceivable($sale, $oldDue, (string) $sale->due_amount, $data['payment_date']);
         });
 
         return redirect()->route('sales.show', $saleId)->with('success', 'پرداخت ثبت شد.');
@@ -454,6 +480,7 @@ class SaleController extends Controller
             'new_customer.phone' => ['nullable', 'string', 'max:50'],
             'new_customer.email' => ['nullable', 'email', 'max:255'],
             'new_customer.address' => ['nullable', 'string', 'max:255'],
+            'payment_account_id' => ['nullable', 'integer', Rule::exists('accounts', 'account_id')],
             'currency' => ['required', Rule::in(['USD', 'AFN'])],
             'exchange_rate' => [$request->input('currency') === 'AFN' ? 'required' : 'nullable', 'numeric', 'regex:/^(?:0|[1-9]\d{0,11})(?:\.\d{1,6})?$/', 'gt:0'],
             'sale_date' => ['required', 'date'],
@@ -485,6 +512,9 @@ class SaleController extends Controller
         }
         if ($data['currency'] === 'AFN' && $this->toScaledInteger($data['exchange_rate'], 6) === '0') {
             throw ValidationException::withMessages(['exchange_rate' => 'نرخ تبدیل باید بیشتر از صفر باشد.']);
+        }
+        if ($this->toScaledInteger($data['amount_paid'] ?? '0', 2) !== '0' && ! app(AccountPosting::class)->validMainPaymentAccount($data['payment_account_id'] ?? null)) {
+            throw ValidationException::withMessages(['payment_account_id' => 'برای پرداخت، حساب فعال نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
         }
 
         return $data;

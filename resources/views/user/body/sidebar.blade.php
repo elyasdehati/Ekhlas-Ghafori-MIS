@@ -53,6 +53,15 @@
         <span class="nav-label">مصارف</span>
       </a>
 
+      <a class="nav-link" href="{{ route('accounts.index') }}" data-nav="accounts">
+        <span class="nav-icon"><i class="bi bi-wallet2"></i></span>
+        <span class="nav-label">حساب‌ها</span>
+      </a>
+      <a class="nav-link" href="{{ route('accounts.transactions') }}" data-nav="accounts">
+        <span class="nav-icon"><i class="bi bi-arrow-left-right"></i></span>
+        <span class="nav-label">تراکنش‌های حساب</span>
+      </a>
+
       <a class="nav-link" href="{{ route('all.warehouses') }}" data-nav="warehouses">
         <span class="nav-icon"><i class="bi bi-building"></i></span>
         <span class="nav-label">گدام ها</span>

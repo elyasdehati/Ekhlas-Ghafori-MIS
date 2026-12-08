@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\SaleController;
 use App\Models\Due;
 use App\Models\Sale;
+use App\Services\AccountPosting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -66,12 +67,13 @@ class DueController extends Controller
 
     public function CreateDue()
     {
-        return view('user.backend.due.form', ['due' => null]);
+        return view('user.backend.due.form', ['due' => null, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts()]);
     }
 
     public function StoreDue(Request $request)
     {
-        Due::create($this->validatedDue($request));
+        $data = $this->validatedDue($request);
+        DB::transaction(function () use ($data) { $paymentAccountId = $data['_payment_account_id'] ?? null; unset($data['_payment_account_id']); $due = Due::create($data); app(AccountPosting::class)->recordDue($due, $paymentAccountId); });
 
         return redirect()->route('all.dues')->with('success', 'قرض متفرقه با موفقیت ثبت شد.');
     }
@@ -80,32 +82,62 @@ class DueController extends Controller
     {
         $due = Due::where('due_type', 'OTHER')->findOrFail($dueId);
 
-        return view('user.backend.due.show', compact('due'));
+        return view('user.backend.due.show', ['due' => $due, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts()]);
     }
 
     public function EditDue(int $dueId)
     {
         $due = Due::where('due_type', 'OTHER')->findOrFail($dueId);
 
-        return view('user.backend.due.form', compact('due'));
+        return view('user.backend.due.form', ['due' => $due, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts()]);
     }
 
     public function UpdateDue(Request $request, int $dueId)
     {
         $due = Due::where('due_type', 'OTHER')->findOrFail($dueId);
-        $due->update($this->validatedDue($request));
+        DB::transaction(function () use ($request, $dueId) {
+            $due = Due::where('due_type', 'OTHER')->lockForUpdate()->findOrFail($dueId);
+            $oldDue = (string) $due->due_amount;
+            $data = $this->validatedDue($request, $due);
+            if ($due->financially_posted && $data['currency'] !== $due->currency) throw ValidationException::withMessages(['currency' => 'ارز قرض پس از ثبت مالی قابل تغییر نیست.']);
+            unset($data['_payment_account_id']);
+            $due->update($data);
+            if ($due->financially_posted) app(AccountPosting::class)->adjustDueReceivable($due, $oldDue, (string) $due->due_amount);
+        });
 
         return redirect()->route('dues.show', $dueId)->with('success', 'اطلاعات قرض متفرقه به‌روز شد.');
     }
 
     public function DeleteDue(int $dueId)
     {
-        Due::where('due_type', 'OTHER')->findOrFail($dueId)->delete();
+        DB::transaction(function () use ($dueId) {
+            $due = Due::where('due_type', 'OTHER')->lockForUpdate()->findOrFail($dueId);
+            if ((float) $due->amount_paid > 0) throw ValidationException::withMessages(['due' => 'دریافت‌شدهٔ قرض‌دار را حذف نکنید؛ سابقهٔ مالی باید حفظ شود.']);
+            if ($due->financially_posted) app(AccountPosting::class)->adjustDueReceivable($due, (string) $due->due_amount, '0.00');
+            $due->delete();
+        });
 
         return redirect()->route('all.dues')->with('success', 'قرض متفرقه حذف شد.');
     }
 
-    private function validatedDue(Request $request): array
+    public function RecordPayment(Request $request, int $dueId)
+    {
+        $data = $request->validate(['payment_amount' => ['required','numeric','regex:/^(?:0|[1-9]\\d{0,15})(?:\\.\\d{1,2})?$/','gt:0'], 'payment_account_id' => ['required','integer','exists:accounts,account_id'], 'payment_date' => ['required','date']]);
+        $posting = app(AccountPosting::class);
+        if (! $posting->validMainPaymentAccount($data['payment_account_id'])) throw ValidationException::withMessages(['payment_account_id' => 'حساب فعال نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
+        DB::transaction(function () use ($dueId, $data, $posting) {
+            $due = Due::where('due_type','OTHER')->lockForUpdate()->findOrFail($dueId);
+            $amount = $this->toMinor($data['payment_amount']); $remaining = $this->toMinor((string)$due->due_amount);
+            if ($amount <= 0 || $amount > $remaining) throw ValidationException::withMessages(['payment_amount' => 'مبلغ پرداخت از ماندهٔ قرض بیشتر است.']);
+            if (! $due->financially_posted) { $posting->adjustDueReceivable($due, '0.00', (string)$due->due_amount); $due->financially_posted = true; }
+            $due->amount_paid = $this->formatMinor($this->toMinor((string)$due->amount_paid) + $amount);
+            $due->due_amount = $this->formatMinor($remaining - $amount); $due->save();
+            $posting->collectDuePayment($due, (int)$data['payment_account_id'], $data['payment_amount'], $data['payment_date']);
+        });
+        return redirect()->route('dues.show',$dueId)->with('success','پرداخت قرض ثبت شد.');
+    }
+
+    private function validatedDue(Request $request, ?Due $existing = null): array
     {
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
@@ -113,6 +145,7 @@ class DueController extends Controller
             'currency' => ['required', 'in:USD,AFN'],
             'amount' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/', 'gt:0'],
             'amount_paid' => ['nullable', 'numeric', 'regex:/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/', 'gte:0'],
+            'payment_account_id' => ['nullable', 'integer', 'exists:accounts,account_id'],
             'due_date' => ['nullable', 'date'],
             'note' => ['nullable', 'string', 'max:5000'],
         ], [
@@ -122,21 +155,23 @@ class DueController extends Controller
         ]);
 
         $amount = $this->toMinor($data['amount']);
-        $paid = $this->toMinor($data['amount_paid'] ?? '0');
+        $paid = $existing ? $this->toMinor((string) $existing->amount_paid) : $this->toMinor($data['amount_paid'] ?? '0');
         if ($paid > $amount) {
             throw ValidationException::withMessages(['amount_paid' => 'مبلغ پرداخت‌شده نمی‌تواند از مبلغ قرض بیشتر باشد.']);
         }
 
+        if (! $existing && $paid > 0 && ! app(AccountPosting::class)->validMainPaymentAccount($data['payment_account_id'] ?? null)) throw ValidationException::withMessages(['payment_account_id' => 'برای دریافت، حساب نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
         return [
             'due_type' => 'OTHER',
             'title' => $data['title'],
             'debtor_name' => $data['debtor_name'],
             'currency' => $data['currency'],
             'amount' => $data['amount'],
-            'amount_paid' => $data['amount_paid'] ?? '0.00',
+            'amount_paid' => $existing ? $existing->amount_paid : ($data['amount_paid'] ?? '0.00'),
             'due_amount' => $this->formatMinor($amount - $paid),
             'due_date' => $data['due_date'] ?? null,
             'note' => $data['note'] ?? null,
+            '_payment_account_id' => $existing ? null : (!empty($data['payment_account_id']) ? (int) $data['payment_account_id'] : null),
         ];
     }
 

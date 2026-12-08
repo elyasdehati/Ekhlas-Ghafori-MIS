@@ -11,6 +11,7 @@ use App\Http\Controllers\backend\BranchController;
 use App\Http\Controllers\backend\CustomerController;
 use App\Http\Controllers\backend\DueController;
 use App\Http\Controllers\backend\ExpenseController;
+use App\Http\Controllers\backend\AccountController;
 use App\Http\Controllers\SaleController;
 use Illuminate\Support\Facades\Route;
 
@@ -52,6 +53,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/all/purchase', 'AllPurchases')->name('all.purchases');
         Route::post('/all/purchase', 'StorePurchase')->name('purchases.store');
         Route::get('/all/purchase/{purchaseId}', 'ViewPurchase')->name('purchases.show');
+        Route::post('/all/purchase/{purchaseId}/payment', 'RecordPayment')->name('purchases.payments.store');
         Route::patch('/all/purchase/{purchaseId}', 'UpdatePurchase')->name('purchases.update');
         Route::patch('/all/purchase/{purchaseId}/notification-status', 'UpdateStatusFromNotification')->name('purchases.notification-status');
         Route::delete('/all/purchase/{purchaseId}', 'DeletePurchase')->name('purchases.destroy');
@@ -113,6 +115,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/all/dues/{dueId}/edit', 'EditDue')->name('dues.edit');
         Route::patch('/all/dues/{dueId}', 'UpdateDue')->name('dues.update');
         Route::delete('/all/dues/{dueId}', 'DeleteDue')->name('dues.destroy');
+        Route::post('/all/dues/{dueId}/payment', 'RecordPayment')->name('dues.payments.store');
         Route::get('/all/dues/{dueId}', 'ShowDue')->name('dues.show');
     });
 
@@ -125,6 +128,17 @@ Route::middleware('auth')->group(function () {
         Route::patch('/update/expense/{expenseId}', 'UpdateExpense')->name('expenses.update');
         Route::delete('/delete/expense/{expenseId}', 'DeleteExpense')->name('expenses.destroy');
         Route::get('/all/expenses/{expenseId}', 'ShowExpense')->name('expenses.show');
+    });
+
+    Route::controller(AccountController::class)->prefix('/accounts')->name('accounts.')->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::post('/', 'store')->name('store');
+        Route::get('/transactions', 'transactions')->name('transactions');
+        Route::patch('/exchange-rate', 'updateExchangeRate')->name('exchange-rate.update');
+        Route::get('/{accountId}', 'show')->name('show');
+        Route::post('/{accountId}/exchange', 'exchange')->name('exchange');
+        Route::patch('/{accountId}', 'update')->name('update');
+        Route::delete('/{accountId}', 'destroy')->name('destroy');
     });
 
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');

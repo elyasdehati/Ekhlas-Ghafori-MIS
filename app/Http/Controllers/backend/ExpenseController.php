@@ -4,8 +4,11 @@ namespace App\Http\Controllers\backend;
 
 use App\Http\Controllers\Controller;
 use App\Models\Expense;
+use App\Services\AccountPosting;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class ExpenseController extends Controller
 {
@@ -38,12 +41,13 @@ class ExpenseController extends Controller
 
     public function CreateExpense()
     {
-        return view('user.backend.expense.form', ['expense' => null]);
+        return view('user.backend.expense.form', ['expense' => null, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts()]);
     }
 
     public function StoreExpense(Request $request)
     {
-        Expense::create($this->validatedExpense($request));
+        $data = $this->validatedExpense($request);
+        DB::transaction(function () use ($data) { $expense = Expense::create($data); app(AccountPosting::class)->recordExpense($expense, (int)$data['account_id']); $expense->update(['financially_posted' => true]); });
 
         return redirect()->route('all.expenses')->with('success', 'مصرف با موفقیت ثبت شد.');
     }
@@ -59,30 +63,32 @@ class ExpenseController extends Controller
     {
         $expense = Expense::findOrFail($expenseId);
 
-        return view('user.backend.expense.form', compact('expense'));
+        return view('user.backend.expense.form', ['expense' => $expense, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts()]);
     }
 
     public function UpdateExpense(Request $request, int $expenseId)
     {
-        Expense::findOrFail($expenseId)->update($this->validatedExpense($request));
+        $data = $this->validatedExpense($request);
+        DB::transaction(function () use ($expenseId, $data) { $expense = Expense::whereKey($expenseId)->lockForUpdate()->firstOrFail(); if ($expense->financially_posted) app(AccountPosting::class)->reverseExpense($expense); $expense->update($data); app(AccountPosting::class)->recordExpense($expense, (int)$data['account_id']); $expense->update(['financially_posted' => true]); });
 
         return redirect()->route('expenses.show', $expenseId)->with('success', 'اطلاعات مصرف به‌روز شد.');
     }
 
     public function DeleteExpense(int $expenseId)
     {
-        Expense::findOrFail($expenseId)->delete();
+        DB::transaction(function () use ($expenseId) { $expense = Expense::whereKey($expenseId)->lockForUpdate()->firstOrFail(); if ($expense->financially_posted) app(AccountPosting::class)->reverseExpense($expense); $expense->delete(); });
 
         return redirect()->route('all.expenses')->with('success', 'مصرف حذف شد.');
     }
 
     private function validatedExpense(Request $request): array
     {
-        return $request->validate([
+        $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
             'category' => ['nullable', 'string', 'max:100'],
             'amount' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/', 'gt:0'],
             'currency' => ['required', Rule::in(['USD', 'AFN'])],
+            'account_id' => ['required', 'integer', Rule::exists('accounts', 'account_id')],
             'expense_date' => ['required', 'date'],
             'note' => ['nullable', 'string', 'max:5000'],
         ], [
@@ -92,5 +98,7 @@ class ExpenseController extends Controller
             'currency.required' => 'واحد پول را انتخاب کنید.',
             'expense_date.required' => 'تاریخ مصرف را وارد کنید.',
         ]);
+        if (! app(AccountPosting::class)->validMainPaymentAccount($data['account_id'])) throw ValidationException::withMessages(['account_id' => 'برای مصرف، حساب نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
+        return $data;
     }
 }

@@ -27,6 +27,16 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'is_admin' => 'boolean',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        static::created(function (self $user) {
+            if (self::query()->where('is_admin', true)->doesntExist()) {
+                $user->forceFill(['is_admin' => true])->save();
+            }
+        });
     }
 }

@@ -78,7 +78,7 @@ class BranchController extends Controller
     public function StoreBranch(Request $request)
     {
         $data = $this->validatedData($request);
-        Branch::create($data);
+        DB::transaction(fn () => Branch::create($data));
 
         return redirect()->route('all.branches')->with('success', 'شعبه با موفقیت افزوده شد.');
     }
@@ -121,6 +121,10 @@ class BranchController extends Controller
                 if ($hasStock || $hasTransfers) {
                     throw ValidationException::withMessages(['branch' => 'این شعبه موجودی یا سابقهٔ انتقال دارد و برای حفظ تاریخچه قابل حذف نیست.']);
                 }
+                if ($branch->accounts()->whereHas('transactions')->exists()) {
+                    throw ValidationException::withMessages(['branch' => 'این شعبه حساب‌های دارای سابقهٔ مالی دارد و حذف نمی‌شود.']);
+                }
+                $branch->accounts()->delete();
                 $branch->delete();
             });
         } catch (ValidationException $exception) {

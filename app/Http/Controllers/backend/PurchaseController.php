@@ -8,6 +8,7 @@ use App\Models\Purchase;
 use App\Models\PurchaseItem;
 use App\Models\Supplier;
 use App\Models\Warehouse;
+use App\Services\AccountPosting;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +42,7 @@ class PurchaseController extends Controller
             'warehouses' => Warehouse::orderBy('location')->get(),
             'products' => $products,
             'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
+            'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
             'search' => $search,
         ]);
     }
@@ -58,6 +60,7 @@ class PurchaseController extends Controller
                 'shipping_cost' => $data['shipping_cost'] ?? '0',
                 'other_costs' => $data['other_costs'] ?? '0',
                 'total_cost' => $totals['total_cost'],
+                'amount_paid' => $data['amount_paid'] ?? '0.00',
                 'status' => $data['status'],
             ]);
             $this->syncItems($purchase, $data);
@@ -65,6 +68,9 @@ class PurchaseController extends Controller
                 app(StockController::class)->applyPurchaseReceipt($purchase->load('items'));
                 $purchase->stock_updated_at = now();
                 $purchase->save();
+            }
+            if ($purchase->status !== 'cancelled') {
+                app(AccountPosting::class)->recordPurchase($purchase, isset($data['payment_account_id']) ? (int) $data['payment_account_id'] : null);
             }
         });
 
@@ -90,6 +96,9 @@ class PurchaseController extends Controller
             if ($data['status'] === 'received') {
                 app(StockController::class)->applyPurchaseReceipt($purchase);
                 $purchase->stock_updated_at = now();
+            } elseif ($purchase->financially_posted) {
+                app(AccountPosting::class)->reversePurchasePayable($purchase);
+                $purchase->financially_posted = false;
             }
 
             $purchase->status = $data['status'];
@@ -119,7 +128,12 @@ class PurchaseController extends Controller
         }
         $purchase->products_total = $this->formatMinor($productsMinor);
 
-        return view('user.backend.purchase.show', compact('purchase'));
+        return view('user.backend.purchase.show', [
+            'purchase' => $purchase,
+            'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
+            'remainingDue' => $this->formatMinor($this->bigCompare($this->toScaledInteger($purchase->total_cost, 2), $this->toScaledInteger($purchase->amount_paid, 2)) > 0
+                ? $this->bigSubtract($this->toScaledInteger($purchase->total_cost, 2), $this->toScaledInteger($purchase->amount_paid, 2)) : '0'),
+        ]);
     }
 
     public function UpdatePurchase(Request $request, int $purchaseId)
@@ -129,6 +143,12 @@ class PurchaseController extends Controller
             $purchase = Purchase::with('items')->where('purchase_id', $purchaseId)->lockForUpdate()->firstOrFail();
             $previousStatus = $purchase->status;
             $nextStatus = $data['status'];
+            $oldTotal = (string) $purchase->total_cost;
+            $newTotals = $this->calculateTotals($data);
+            $paid = $this->toScaledInteger($purchase->amount_paid, 2);
+            if ($this->bigCompare($paid, $this->toScaledInteger($newTotals['total_cost'], 2)) > 0) {
+                throw ValidationException::withMessages(['total_cost' => 'مبلغ نهایی نمی‌تواند از پرداخت‌های ثبت‌شده کمتر باشد.']);
+            }
 
             if ($previousStatus === 'received' && $nextStatus === 'pending') {
                 throw ValidationException::withMessages(['status' => 'خرید دریافت‌شده را نمی‌توان دوباره در حالت انتظار گذاشت؛ برای برگشت موجودی آن را لغو کنید.']);
@@ -147,7 +167,11 @@ class PurchaseController extends Controller
                 app(StockController::class)->reversePurchaseReceipt($purchase);
             }
 
-            $totals = $this->calculateTotals($data);
+            if ($nextStatus === 'cancelled' && (float) $purchase->amount_paid > 0) {
+                throw ValidationException::withMessages(['status' => 'خریدی که برای آن پرداخت ثبت شده است، تا زمان ثبت برگشت وجه قابل لغو نیست.']);
+            }
+
+            $totals = $newTotals;
             $purchase->update([
                 'supplier_id' => $data['supplier_id'],
                 'warehouse_id' => $data['warehouse_id'] ?? null,
@@ -160,6 +184,19 @@ class PurchaseController extends Controller
             ]);
             $purchase->items()->delete();
             $this->syncItems($purchase, $data);
+
+            if ($previousStatus !== 'cancelled' && $nextStatus === 'cancelled') {
+                if ($purchase->financially_posted) app(AccountPosting::class)->reversePurchasePayable($purchase, $oldTotal);
+                $purchase->financially_posted = false;
+            } elseif ($previousStatus === 'cancelled' && $nextStatus !== 'cancelled') {
+                app(AccountPosting::class)->recordPurchase($purchase, null);
+            } elseif ($nextStatus !== 'cancelled') {
+                if ($purchase->financially_posted) {
+                    app(AccountPosting::class)->adjustPurchasePayable($purchase, $oldTotal, (string) $purchase->total_cost, $purchase->date);
+                } else {
+                    app(AccountPosting::class)->recordPurchase($purchase, null);
+                }
+            }
 
             if ($nextStatus === 'received' && $previousStatus !== 'received') {
                 app(StockController::class)->applyPurchaseReceipt($purchase->load('items'));
@@ -179,6 +216,10 @@ class PurchaseController extends Controller
                 if ($purchase->status === 'received') {
                     throw ValidationException::withMessages(['purchase' => 'خرید دریافت‌شده قابل حذف نیست؛ ابتدا آن را لغو کنید تا موجودی به‌صورت امن برگشت داده شود.']);
                 }
+                if ($this->toScaledInteger($purchase->amount_paid, 2) !== '0') {
+                    throw ValidationException::withMessages(['purchase' => 'خرید دارای پرداخت ثبت‌شده قابل حذف نیست.']);
+                }
+                if ($purchase->financially_posted) app(AccountPosting::class)->reversePurchasePayable($purchase);
                 $purchase->items()->delete();
                 $purchase->delete();
             });
@@ -194,6 +235,30 @@ class PurchaseController extends Controller
         return redirect()->route('all.purchases')->with('success', 'خرید حذف شد.');
     }
 
+    public function RecordPayment(Request $request, int $purchaseId)
+    {
+        $data = $request->validate([
+            'payment_amount' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,15})(?:\\.\\d{1,2})?$/', 'gt:0'],
+            'payment_account_id' => ['required', 'integer', Rule::exists('accounts', 'account_id')],
+            'payment_date' => ['required', 'date'],
+        ], ['payment_amount.gt' => 'مبلغ پرداخت باید بیشتر از صفر باشد.']);
+        DB::transaction(function () use ($purchaseId, $data) {
+            $purchase = Purchase::where('purchase_id', $purchaseId)->lockForUpdate()->firstOrFail();
+            if ($purchase->status === 'cancelled') throw ValidationException::withMessages(['purchase' => 'برای خرید لغوشده پرداخت ثبت نمی‌شود.']);
+            if (! $purchase->financially_posted) app(AccountPosting::class)->recordPurchase($purchase, null);
+            $paid = $this->toScaledInteger($purchase->amount_paid, 2);
+            $amount = $this->toScaledInteger($data['payment_amount'], 2);
+            $total = $this->toScaledInteger($purchase->total_cost, 2);
+            if ($this->bigCompare($this->bigAdd($paid, $amount), $total) > 0) {
+                throw ValidationException::withMessages(['payment_amount' => 'مبلغ پرداخت از باقی‌ماندهٔ بدهی بیشتر است.']);
+            }
+            app(AccountPosting::class)->payPurchase($purchase, (int) $data['payment_account_id'], $data['payment_amount'], $data['payment_date']);
+            $purchase->amount_paid = $this->formatMinor($this->bigAdd($paid, $amount));
+            $purchase->save();
+        });
+        return redirect()->route('purchases.show', $purchaseId)->with('success', 'پرداخت خرید ثبت شد.');
+    }
+
     private function validatedData(Request $request, bool $allowMissingWarehouse = false): array
     {
         $warehouseRules = $allowMissingWarehouse && $request->input('status') === 'cancelled'
@@ -205,6 +270,8 @@ class PurchaseController extends Controller
             'date' => ['required', 'date'],
             'shipping_cost' => ['nullable', 'numeric', 'regex:/^\d{1,16}(?:\.\d{1,2})?$/'],
             'other_costs' => ['nullable', 'numeric', 'regex:/^\d{1,16}(?:\.\d{1,2})?$/'],
+            'amount_paid' => ['nullable', 'numeric', 'regex:/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/', 'gte:0'],
+            'payment_account_id' => ['nullable', 'integer', Rule::exists('accounts', 'account_id')],
             'status' => ['required', Rule::in(self::STATUSES)],
             'items' => ['required', 'array', 'min:1', 'max:100'],
             'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'product_id')],
@@ -224,6 +291,14 @@ class PurchaseController extends Controller
             if ($this->toScaledInteger($item['quantity'], 3) === '0') {
                 throw ValidationException::withMessages(["items.{$index}.quantity" => 'تعداد باید بیشتر از صفر باشد.']);
             }
+        }
+        $data['amount_paid'] = $data['amount_paid'] ?? '0.00';
+        if ($data['status'] === 'cancelled' && $this->toScaledInteger($data['amount_paid'], 2) !== '0') {
+            throw ValidationException::withMessages(['amount_paid' => 'برای خرید لغوشده پرداخت ثبت نمی‌شود.']);
+        }
+        if ($this->toScaledInteger($data['amount_paid'], 2) !== '0'
+            && ! app(AccountPosting::class)->validMainPaymentAccount($data['payment_account_id'] ?? null)) {
+            throw ValidationException::withMessages(['payment_account_id' => 'برای پرداخت، حساب فعال نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
         }
         return $data;
     }

@@ -79,6 +79,8 @@ class StockController extends Controller
             'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
             'warehouses' => Warehouse::orderBy('location')->get(),
             'branches' => Branch::orderBy('name')->get(),
+            'paymentAccounts' => app(\App\Services\AccountPosting::class)->mainPaymentAccounts(),
+            'branchExpenseAccounts' => \App\Models\Account::with('branch')->whereNotNull('branch_id')->where('account_type', 'expense')->where('status', 'active')->get(),
             'mainBranch' => Branch::where('is_main', true)->first(),
             'branchOptions' => Branch::orderBy('name')->get()->map(fn (Branch $branch) => [
                 'id' => $branch->branch_id,
@@ -144,7 +146,8 @@ class StockController extends Controller
                 'note' => $data['note'] ?? null,
             ]);
             if (($data['transfer_action'] ?? 'transfer') === 'branch_sale') {
-                app(\App\Http\Controllers\SaleController::class)->createBranchSaleFromTransfer($data, $transfer);
+                $sale = app(\App\Http\Controllers\SaleController::class)->createBranchSaleFromTransfer($data, $transfer);
+                app(\App\Services\AccountPosting::class)->recordSale($sale, !empty($data['payment_account_id']) ? (int) $data['payment_account_id'] : null, (int) $data['branch_account_id']);
             }
             return false;
             });
@@ -354,6 +357,8 @@ class StockController extends Controller
             'exchange_rate' => [$request->input('transfer_action') === 'branch_sale' && $request->input('currency') === 'AFN' ? 'required' : 'nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,11})(?:\\.\\d{1,6})?$/', 'gt:0'],
             'unit_price' => ['required_if:transfer_action,branch_sale', 'nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,13})(?:\\.\\d{1,4})?$/', 'gte:0'],
             'amount_paid' => ['nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,15})(?:\\.\\d{1,2})?$/', 'gte:0'],
+            'payment_account_id' => ['nullable', 'integer', Rule::exists('accounts', 'account_id')],
+            'branch_account_id' => ['required_if:transfer_action,branch_sale', 'nullable', 'integer', Rule::exists('accounts', 'account_id')],
         ], [
             'quantity.gt' => 'مقدار انتقال باید بیشتر از صفر باشد.',
             'from_location_type.in' => 'موقعیت مبدأ معتبر نیست.',
@@ -372,6 +377,15 @@ class StockController extends Controller
             || $data['to_location_type'] !== 'branch'
             || (int) $data['to_location_id'] === (int) $mainBranchId)) {
             throw ValidationException::withMessages(['transfer_action' => 'فروش شعبه‌ای فقط از شعبهٔ اصلی به شعبهٔ دیگر ثبت می‌شود.']);
+        }
+        if ($isMainBranchSale) {
+            $posting = app(\App\Services\AccountPosting::class);
+            if (! $posting->branchExpenseAccounts((int) $data['to_location_id'])->contains('account_id', (int) ($data['branch_account_id'] ?? 0))) {
+                throw ValidationException::withMessages(['branch_account_id' => 'حساب مصارف همان شعبهٔ خریدار را انتخاب کنید.']);
+            }
+            if ($this->toScaledInteger($data['amount_paid'] ?? '0', 2) !== '0' && ! $posting->validMainPaymentAccount($data['payment_account_id'] ?? null)) {
+                throw ValidationException::withMessages(['payment_account_id' => 'برای دریافت نقدی، حساب نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
+            }
         }
         if (! $isMainBranchSale && $mainBranchId && $data['from_location_type'] === 'branch'
             && (int) $data['from_location_id'] === (int) $mainBranchId && $data['to_location_type'] === 'branch'

@@ -19,6 +19,7 @@ class Sale extends Model
         'amount_paid' => 'decimal:2',
         'due_amount' => 'decimal:2',
         'profit_loss' => 'decimal:2',
+        'financially_posted' => 'boolean',
         'sale_date' => 'datetime',
     ];
 
