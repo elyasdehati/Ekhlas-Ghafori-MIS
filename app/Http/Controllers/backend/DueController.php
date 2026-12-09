@@ -9,6 +9,7 @@ use App\Models\Purchase;
 use App\Models\Sale;
 use App\Services\AccountPosting;
 use App\Support\TablePagination;
+use App\Support\DatePeriodFilter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -29,7 +30,7 @@ class DueController extends Controller
                 ->orWhereHas('customer', fn ($customer) => $customer->where('name', 'like', "%{$search}%")
                     ->orWhere('phone', 'like', "%{$search}%"))))
             ->orderByDesc('sale_date')->orderByDesc('sale_id')
-            ->paginate($perPage, ['*'], 'product_dues_page')->withQueryString();
+            ;
 
         $branchDues = Sale::query()->where('sale_type', 'BRANCH')->whereRaw(Sale::calculatedDueSql().' > 0')
             ->with(['buyerBranch', 'items'])->when($search !== '', fn ($query) => $query->where(fn ($q) => $q
@@ -37,7 +38,7 @@ class DueController extends Controller
                 ->orWhereHas('buyerBranch', fn ($branch) => $branch->where('name', 'like', "%{$search}%")
                     ->orWhere('location', 'like', "%{$search}%"))))
             ->orderByDesc('sale_date')->orderByDesc('sale_id')
-            ->paginate($perPage, ['*'], 'branch_dues_page')->withQueryString();
+            ;
 
         $purchaseDues = Purchase::query()->where('status', '!=', 'cancelled')
             ->whereRaw('CAST(total_cost AS DECIMAL(18,2)) > CAST(amount_paid AS DECIMAL(18,2))')
@@ -45,11 +46,7 @@ class DueController extends Controller
                 ->where('purchase_id', 'like', "%{$search}%")
                 ->orWhereHas('supplier', fn ($supplier) => $supplier->where('name', 'like', "%{$search}%"))))
             ->orderByDesc('date')->orderByDesc('purchase_id')
-            ->paginate($perPage, ['*'], 'purchase_dues_page')->withQueryString();
-
-        $saleController = app(SaleController::class);
-        $productDues->getCollection()->each(fn (Sale $sale) => $saleController->decorateSaleFinancials($sale));
-        $branchDues->getCollection()->each(fn (Sale $sale) => $saleController->decorateSaleFinancials($sale));
+            ;
 
         $otherDues = Due::query()->where('due_type', 'OTHER')->where('due_amount', '>', 0)
             ->when($search !== '', fn ($query) => $query->where(fn ($q) => $q
@@ -57,7 +54,20 @@ class DueController extends Controller
                 ->orWhere('debtor_name', 'like', "%{$search}%")
                 ->orWhere('note', 'like', "%{$search}%")))
             ->orderByDesc('due_date')->orderByDesc('id')
-            ->paginate($perPage, ['*'], 'other_dues_page')->withQueryString();
+            ;
+
+        $period = DatePeriodFilter::apply($productDues, $request, 'sale_date');
+        DatePeriodFilter::apply($branchDues, $request, 'sale_date');
+        DatePeriodFilter::apply($purchaseDues, $request, 'date');
+        DatePeriodFilter::apply($otherDues, $request, 'due_date');
+        $productDues = $productDues->paginate($perPage, ['*'], 'product_dues_page')->withQueryString();
+        $branchDues = $branchDues->paginate($perPage, ['*'], 'branch_dues_page')->withQueryString();
+        $purchaseDues = $purchaseDues->paginate($perPage, ['*'], 'purchase_dues_page')->withQueryString();
+        $otherDues = $otherDues->paginate($perPage, ['*'], 'other_dues_page')->withQueryString();
+
+        $saleController = app(SaleController::class);
+        $productDues->getCollection()->each(fn (Sale $sale) => $saleController->decorateSaleFinancials($sale));
+        $branchDues->getCollection()->each(fn (Sale $sale) => $saleController->decorateSaleFinancials($sale));
 
         return view('user.backend.due.index', [
             'productDues' => $productDues,
@@ -65,6 +75,7 @@ class DueController extends Controller
             'purchaseDues' => $purchaseDues,
             'otherDues' => $otherDues,
             'search' => $search,
+            'period' => $period,
             'perPage' => $perPage,
             'productDueCount' => Sale::where('sale_type', 'CUSTOMER')->whereRaw(Sale::calculatedDueSql().' > 0')->count(),
             'branchDueCount' => Sale::where('sale_type', 'BRANCH')->whereRaw(Sale::calculatedDueSql().' > 0')->count(),

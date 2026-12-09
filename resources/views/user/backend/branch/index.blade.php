@@ -30,7 +30,7 @@
   .branch-page .branch-note{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .branch-page .branch-actions{display:flex;align-items:center;gap:.35rem}
   .branch-page .action-icon{border:0;background:transparent;padding:.35rem .5rem;color:#4f46e5}.branch-page .action-icon.delete{color:#e11d48}
-  .branch-page .filter-form .form-control,.branch-page .filter-form .form-select{min-width:min(220px,100%)}
+  .branch-page .filter-form .form-control,.branch-page .filter-form .form-select{min-width:min(120px,100%)}
   html[data-bs-theme="dark"] .branch-page .pipeline{--branch-line:rgba(129,140,248,.44);background:radial-gradient(ellipse at center,rgba(99,102,241,.15),transparent 68%),var(--surface)}
   @media(max-width:767.98px){.branch-page .warehouse-branch-group{gap:.75rem;padding:.9rem .15rem 1.1rem}.branch-page .pipeline-svg{display:none}.branch-page .page-actions,.branch-page .page-actions .btn{width:100%}.branch-page .filter-form>*{width:100%}}
 </style>
@@ -106,9 +106,9 @@
       </form>
     </div>
     <x-table-toolbar :paginator="$branches" :per-page="$perPage" />
-    <div class="table-responsive"><table class="table table-modern branch-table mb-0"><thead><tr><th>شماره</th><th>شناسه</th><th>نام شعبه</th><th>موقعیت</th><th>محصول موجود</th><th>مجموع موجودی</th><th>یادداشت</th><th>عملیات</th></tr></thead><tbody>
+    <div class="table-responsive"><table class="table table-modern branch-table mb-0"><thead><tr><th>شماره</th><th>شناسه</th><th class="text-center">نام شعبه</th><th>موقعیت</th><th>محصول موجود</th><th>مجموع موجودی</th><th>یادداشت</th><th>عملیات</th></tr></thead><tbody>
       @forelse($branches as $branch)
-        <tr><td>{{ $branches->firstItem() + $loop->index }}</td><td>{{ $branch->branch_id }}</td><td><strong>{{ $branch->name }}</strong> @if($branch->is_main)<span class="badge text-bg-primary">شعبهٔ اصلی</span>@endif</td><td>{{ $branch->location }}</td><td>{{ $branch->product_count }}</td><td dir="ltr" class="text-end">{{ number_format((float)($branch->total_quantity ?? 0),3) }}</td><td class="branch-note" title="{{ $branch->note }}">{{ $branch->note ?: '—' }}</td><td><div class="branch-actions">
+        <tr><td>{{ $branches->firstItem() + $loop->index }}</td><td>{{ $branch->branch_id }}</td><td class="text-center"><strong>{{ $branch->name }}</strong> @if($branch->is_main)<span class="badge text-bg-primary">شعبهٔ اصلی</span>@endif</td><td>{{ $branch->location }}</td><td>{{ $branch->product_count }}</td><td dir="ltr" class="text-end">{{ number_format((float)($branch->total_quantity ?? 0),3) }}</td><td class="branch-note" title="{{ $branch->note }}">{{ $branch->note ?: '—' }}</td><td><div class="branch-actions">
           <a class="action-icon" href="{{ route('branches.show',$branch->branch_id) }}" title="جزئیات" aria-label="جزئیات شعبه"><i class="bi bi-eye"></i></a>
           @unless($branch->is_main)<form method="POST" action="{{ route('branches.set-main',$branch->branch_id) }}">@csrf @method('PATCH')<button type="submit" class="action-icon" title="تعیین به‌عنوان شعبهٔ اصلی" aria-label="تعیین به‌عنوان شعبهٔ اصلی"><i class="bi bi-star"></i></button></form>@endunless
           <button type="button" class="action-icon" data-branch-edit data-bs-toggle="modal" data-bs-target="#branchFormModal" data-id="{{ $branch->branch_id }}" data-name="{{ $branch->name }}" data-location="{{ $branch->location }}" data-note="{{ $branch->note }}" data-action="{{ route('branches.update',$branch->branch_id) }}" title="ویرایش" aria-label="ویرایش شعبه"><i class="bi bi-pencil-square"></i></button>

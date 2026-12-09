@@ -12,6 +12,7 @@ use App\Models\Stock;
 use App\Models\Warehouse;
 use App\Services\AccountPosting;
 use App\Support\TablePagination;
+use App\Support\DatePeriodFilter;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -43,7 +44,13 @@ class SaleController extends Controller
             ->when($filters['currency'] ?? null, fn ($query, $currency) => $query->where('currency', $currency))
             ->when(($filters['payment'] ?? null) === 'due', fn ($query) => $query->whereRaw(Sale::calculatedDueSql().' > 0'))
             ->when(($filters['payment'] ?? null) === 'paid', fn ($query) => $query->whereRaw(Sale::calculatedDueSql().' = 0'))
-            ->orderByDesc('sale_date')->orderByDesc('sale_id')->paginate($perPage)->withQueryString();
+            ->orderByDesc('sale_date')->orderByDesc('sale_id');
+        $period = DatePeriodFilter::apply($sales, $request, 'sale_date');
+        $totalsQuery = (clone $sales)->setEagerLoads([]);
+        $totalsQuery->getQuery()->columns = null;
+        $totalsQuery->getQuery()->orders = null;
+        $saleTotals = $totalsQuery->selectRaw('currency, COALESCE(SUM(total_amount),0) AS total_amount, COALESCE(SUM(amount_paid),0) AS amount_paid, COALESCE(SUM(due_amount),0) AS due_amount, COALESCE(SUM(profit_loss),0) AS profit_loss')->groupBy('currency')->get()->keyBy('currency');
+        $sales = $sales->paginate($perPage)->withQueryString();
         $sales->getCollection()->each(fn (Sale $sale) => $this->decorateSaleFinancials($sale));
 
         return view('user.backend.sale.index', [
@@ -51,6 +58,8 @@ class SaleController extends Controller
             'perPage' => $perPage,
             'search' => $search,
             'filters' => $filters,
+            'period' => $period,
+            'saleTotals' => $saleTotals,
             'saleCount' => Sale::where('sale_type', 'CUSTOMER')->count(),
             'dueTotalUsd' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'USD')->sum(DB::raw(Sale::calculatedDueSql())),
             'dueTotalAfn' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'AFN')->sum(DB::raw(Sale::calculatedDueSql())),
@@ -419,7 +428,7 @@ class SaleController extends Controller
         return redirect()->route('all.sales')->with('success', 'فروش حذف و موجودی آن به موقعیت فروشنده بازگردانده شد.');
     }
 
-    /** Create the financial sale record for an already-applied main-branch transfer. */
+    /** Create the financial sale record for an already-applied stock transfer. */
     public function createBranchSaleFromTransfer(array $data, \App\Models\StockTransfer $transfer): Sale
     {
         if (Sale::where('stock_transfer_id', $transfer->transfer_id)->exists()) {
@@ -437,7 +446,8 @@ class SaleController extends Controller
 
         $sale = Sale::create([
             'sale_type' => 'BRANCH', 'customer_id' => null,
-            'branch_id' => $transfer->from_location_id, 'warehouse_id' => null,
+            'branch_id' => $transfer->from_location_type === 'branch' ? $transfer->from_location_id : null,
+            'warehouse_id' => $transfer->from_location_type === 'warehouse' ? $transfer->from_location_id : null,
             'buyer_branch_id' => $transfer->to_location_id,
             'stock_transfer_id' => $transfer->transfer_id,
             'currency' => $data['currency'], 'exchange_rate' => $data['currency'] === 'USD' ? '1.000000' : $data['exchange_rate'],
@@ -470,7 +480,9 @@ class SaleController extends Controller
 
         DB::transaction(function () use ($saleId, $paymentMinor, $data, $posting) {
             $sale = Sale::where('sale_id', $saleId)->lockForUpdate()->firstOrFail();
-            if ($sale->sale_type !== 'CUSTOMER') throw ValidationException::withMessages(['sale' => 'دریافت فقط برای فروش مشتری ثبت می‌شود.']);
+            if (! in_array($sale->sale_type, ['CUSTOMER', 'BRANCH'], true)) {
+                throw ValidationException::withMessages(['sale' => 'دریافت برای این نوع فروش قابل ثبت نیست.']);
+            }
             $sale->load('items');
             [$totalMinor, $costMinor] = $this->calculateSaleItemTotals($sale);
             $oldDue = (string) $sale->due_amount;

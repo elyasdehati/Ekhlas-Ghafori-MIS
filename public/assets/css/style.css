@@ -1811,3 +1811,24 @@ canvas { font-family: var(--font-sans) !important; }
 @media (max-width: 575.98px) {
   .page-heading h1 { max-width: none; }
 }
+
+/* Shared database table alignment and compact filter controls */
+.table-modern > thead > tr > th,
+.table-modern > tbody > tr > td,
+.table-modern > tfoot > tr > td { text-align: center; vertical-align: middle; }
+.table-modern > tfoot > tr > td { border-top: 2px solid var(--border); background: color-mix(in srgb, var(--primary) 4%, var(--surface)); }
+.branch-page .filter-form { flex-wrap: nowrap !important; align-items: center; gap: .45rem !important; }
+.branch-page .filter-form .form-control,
+.branch-page .filter-form .form-select { min-width: 120px; width: auto; max-width: 190px; height: 36px; padding-block: .35rem; font-size: .85rem; }
+.branch-page .filter-form input[type=search] { min-width: 180px; }
+.stock-page .filter-form .form-control,
+.stock-page .filter-form .form-select,
+.due-period-select,
+.due-custom-date { min-width: 115px; width: auto; height: 36px; padding-block: .35rem; font-size: .85rem; }
+.stock-page .filter-form { align-items: center; flex-wrap: nowrap !important; }
+@media (max-width: 767.98px) {
+  .branch-page .filter-form, .stock-page .filter-form { flex-wrap: wrap !important; }
+  .branch-page .filter-form > *, .stock-page .filter-form > * { max-width: 100%; }
+}
+
+.table thead th, .table tbody td { text-align: center; vertical-align: middle; }

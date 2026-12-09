@@ -10,6 +10,7 @@ use App\Models\Stock;
 use App\Models\StockTransfer;
 use App\Models\Warehouse;
 use App\Support\TablePagination;
+use App\Support\DatePeriodFilter;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -66,6 +67,7 @@ class StockController extends Controller
                     ->orWhere(fn ($to) => $to->where('to_location_type', 'branch')->where('to_location_id', $id)));
             })
             ->orderByDesc('date')->orderByDesc('transfer_id');
+        $period = DatePeriodFilter::apply($transferQuery, $request, 'date');
 
         $products = Product::orderBy('name')->get();
         $purchaseUnitCostsUsd = Product::purchaseUnitCostsUsd($products->pluck('product_id'));
@@ -105,7 +107,7 @@ class StockController extends Controller
             'inventoryProducts' => $inventoryProducts,
             'branchOptions' => Branch::orderBy('name')->get()->map(fn (Branch $branch) => [
                 'id' => $branch->branch_id,
-                'label' => trim($branch->name.' — '.$branch->location, ' —'),
+                'label' => ($branch->is_main ? 'شعبهٔ اصلی · ' : '').trim($branch->name.' — '.$branch->location, ' —'),
             ])->values(),
             'totalQuantity' => (string) (Stock::query()->sum('quantity') ?? 0),
             'productCount' => Stock::query()->distinct('product_id')->count('product_id'),
@@ -116,6 +118,7 @@ class StockController extends Controller
             'selectedBranch' => $filters['branch_id'] ?? '',
             'selectedTransferStatus' => $filters['transfer_status'] ?? '',
             'selectedTransferLocationType' => $filters['transfer_location_type'] ?? '',
+            'period' => $period,
         ]);
     }
 
@@ -391,20 +394,19 @@ class StockController extends Controller
             throw ValidationException::withMessages(['to_location_id' => 'موقعیت مبدأ و مقصد باید متفاوت باشند.']);
         }
         $mainBranchId = Branch::where('is_main', true)->value('branch_id');
-        $isMainBranchSale = ($data['transfer_action'] ?? 'transfer') === 'branch_sale';
-        if ($isMainBranchSale && (! $mainBranchId || $data['from_location_type'] !== 'branch'
-            || (int) $data['from_location_id'] !== (int) $mainBranchId
-            || $data['to_location_type'] !== 'branch'
-            || (int) $data['to_location_id'] === (int) $mainBranchId)) {
-            throw ValidationException::withMessages(['transfer_action' => 'فروش شعبه‌ای فقط از شعبهٔ اصلی به شعبهٔ دیگر ثبت می‌شود.']);
+        $isBranchSale = ($data['transfer_action'] ?? 'transfer') === 'branch_sale';
+        if ($isBranchSale && ($data['to_location_type'] !== 'branch'
+            || ($data['from_location_type'] === 'branch'
+                && (int) $data['from_location_id'] === (int) $data['to_location_id']))) {
+            throw ValidationException::withMessages(['transfer_action' => 'برای فروش، گدام یا شعبهٔ فروشنده و شعبهٔ خریدار را جداگانه انتخاب کنید.']);
         }
-        if ($isMainBranchSale) {
+        if ($isBranchSale) {
             $posting = app(\App\Services\AccountPosting::class);
             if ($this->toScaledInteger($data['amount_paid'] ?? '0', 2) !== '0' && ! $posting->validMainPaymentAccount($data['payment_account_id'] ?? null)) {
                 throw ValidationException::withMessages(['payment_account_id' => 'برای دریافت نقدی، حساب نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
             }
         }
-        if (! $isMainBranchSale && $mainBranchId && $data['from_location_type'] === 'branch'
+        if (! $isBranchSale && $mainBranchId && $data['from_location_type'] === 'branch'
             && (int) $data['from_location_id'] === (int) $mainBranchId && $data['to_location_type'] === 'branch'
             && (int) $data['to_location_id'] !== (int) $mainBranchId) {
             throw ValidationException::withMessages(['transfer_action' => 'انتقال از شعبهٔ اصلی به شعبهٔ دیگر باید به‌صورت فروش شعبه‌ای ثبت شود.']);
