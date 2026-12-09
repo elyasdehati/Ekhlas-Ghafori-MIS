@@ -9,6 +9,7 @@ use App\Models\AccountTransaction;
 use App\Models\Branch;
 use App\Support\MoneyFormatter;
 use App\Services\ExchangeRateService;
+use App\Support\TablePagination;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +42,7 @@ class AccountController extends Controller
 
     public function transactions(Request $request)
     {
+        $perPage = TablePagination::perPage($request);
         $filters = $request->validate([
             'currency' => ['nullable', Rule::in(['USD', 'AFN'])],
             'account_id' => ['nullable', 'integer', 'exists:accounts,account_id'],
@@ -52,10 +54,10 @@ class AccountController extends Controller
             ->when($filters['account_id'] ?? null, fn ($q, $v) => $q->where('account_id', $v))
             ->when($filters['from_date'] ?? null, fn ($q, $v) => $q->whereDate('transaction_date', '>=', $v))
             ->when($filters['to_date'] ?? null, fn ($q, $v) => $q->whereDate('transaction_date', '<=', $v))
-            ->latest('transaction_date')->latest('transaction_id')->paginate(25)->withQueryString();
+            ->latest('transaction_date')->latest('transaction_id')->paginate($perPage)->withQueryString();
 
         return view('user.backend.account.transactions', [
-            'transactions' => $transactions, 'accounts' => Account::with('branch')->orderBy('account_id')->get(), 'filters' => $filters,
+            'transactions' => $transactions, 'accounts' => Account::with('branch')->orderBy('account_id')->get(), 'filters' => $filters, 'perPage' => $perPage,
         ]);
     }
 
@@ -67,6 +69,7 @@ class AccountController extends Controller
 
     public function show(Request $request, int $accountId)
     {
+        $perPage = TablePagination::perPage($request);
         $filters = $request->validate([
             'currency' => ['nullable', Rule::in(['USD', 'AFN'])],
             'from_date' => ['nullable', 'date'],
@@ -77,7 +80,7 @@ class AccountController extends Controller
             ->when($filters['currency'] ?? null, fn ($q, $v) => $q->where('currency', $v))
             ->when($filters['from_date'] ?? null, fn ($q, $v) => $q->whereDate('transaction_date', '>=', $v))
             ->when($filters['to_date'] ?? null, fn ($q, $v) => $q->whereDate('transaction_date', '<=', $v))
-            ->latest('transaction_date')->latest('transaction_id')->paginate(15)->withQueryString();
+            ->latest('transaction_date')->latest('transaction_id')->paginate($perPage)->withQueryString();
         $totals = $account->transactions()->selectRaw("currency, COALESCE(SUM(CASE WHEN category_type = 'income' THEN amount ELSE 0 END),0) as income_total, COALESCE(SUM(CASE WHEN category_type = 'expense' THEN amount ELSE 0 END),0) as expense_total")
             ->groupBy('currency')->get()->keyBy('currency');
         if ($account->branch_id && $account->account_type === 'general') {
@@ -96,7 +99,7 @@ class AccountController extends Controller
         $rateInfo = app(ExchangeRateService::class)->saved();
         $rate = (string) ($rateInfo['rate'] ?? '');
 
-        return view('user.backend.account.show', compact('account', 'transactions', 'totals', 'filters', 'rate', 'rateInfo'));
+        return view('user.backend.account.show', compact('account', 'transactions', 'totals', 'filters', 'rate', 'rateInfo', 'perPage'));
     }
 
     public function deposit(Request $request, int $accountId)

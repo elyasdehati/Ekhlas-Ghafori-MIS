@@ -7,6 +7,7 @@ use App\Models\Branch;
 use App\Models\Product;
 use App\Models\StockTransfer;
 use App\Models\Warehouse;
+use App\Support\TablePagination;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +17,7 @@ class BranchController extends Controller
 {
     public function AllBranches(Request $request)
     {
+        $perPage = TablePagination::perPage($request);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
             'warehouse_id' => ['nullable', 'integer', 'exists:warehouses,warehouse_id'],
@@ -39,7 +41,7 @@ class BranchController extends Controller
                 });
             })
             ->orderBy('name')->orderBy('branch_id')
-            ->paginate(12)->withQueryString();
+            ->paginate($perPage)->withQueryString();
 
         $warehouses = Warehouse::orderBy('location')->get();
         $pipelineTransfers = StockTransfer::query()
@@ -64,6 +66,7 @@ class BranchController extends Controller
 
         return view('user.backend.branch.index', [
             'branches' => $branches,
+            'perPage' => $perPage,
             'warehouses' => $warehouses,
             'connections' => array_values($connections),
             'search' => $search,
@@ -141,6 +144,7 @@ class BranchController extends Controller
 
     public function ShowBranch(Request $request, int $branchId)
     {
+        $perPage = TablePagination::perPage($request);
         $period = $request->validate([
             'from_date' => ['nullable', 'date'],
             'to_date' => ['nullable', 'date', 'after_or_equal:from_date'],
@@ -148,7 +152,7 @@ class BranchController extends Controller
         $branch = Branch::findOrFail($branchId);
 
         $stocks = $branch->stocks()->with('product')->where('quantity', '>', 0)
-            ->orderBy('product_id')->paginate(15, ['*'], 'stocks_page')->withQueryString();
+            ->orderBy('product_id')->paginate($perPage, ['*'], 'stocks_page')->withQueryString();
         $purchaseUnitCostsUsd = Product::purchaseUnitCostsUsd($stocks->getCollection()->pluck('product_id'));
 
         $transfers = StockTransfer::query()->with(['product', 'fromWarehouse', 'fromBranch', 'toWarehouse', 'toBranch'])
@@ -156,7 +160,7 @@ class BranchController extends Controller
                 $query->where(fn ($q) => $q->where('from_location_type', 'branch')->where('from_location_id', $branchId))
                     ->orWhere(fn ($q) => $q->where('to_location_type', 'branch')->where('to_location_id', $branchId));
             })->orderByDesc('date')->orderByDesc('transfer_id')
-            ->paginate(10, ['*'], 'transfers_page')->withQueryString();
+            ->paginate($perPage, ['*'], 'transfers_page')->withQueryString();
 
         $branchTransfers = fn () => StockTransfer::query()->where('status', 'completed')->where(function ($query) use ($branchId) {
             $query->where(fn ($q) => $q->where('from_location_type', 'branch')->where('from_location_id', $branchId))
@@ -182,9 +186,9 @@ class BranchController extends Controller
         })->get(['from_location_type', 'from_location_id', 'to_location_type', 'to_location_id']);
         $relatedWarehouseIds = $relatedTransfers->map(fn (StockTransfer $transfer) => (int) ($transfer->from_location_type === 'warehouse' ? $transfer->from_location_id : $transfer->to_location_id))->unique();
         $relatedWarehouses = Warehouse::query()->whereIn('warehouse_id', $relatedWarehouseIds)
-            ->withSum('stocks as total_quantity', 'quantity')->orderBy('location')->get();
+            ->withSum('stocks as total_quantity', 'quantity')->orderBy('location')->paginate($perPage, ['*'], 'warehouses_page')->withQueryString();
 
-        return view('user.backend.branch.show', compact('branch', 'stocks', 'transfers', 'relatedWarehouses', 'transferSummary', 'period', 'purchaseUnitCostsUsd'));
+        return view('user.backend.branch.show', compact('branch', 'stocks', 'transfers', 'relatedWarehouses', 'transferSummary', 'period', 'purchaseUnitCostsUsd', 'perPage'));
     }
 
     private function validatedData(Request $request): array

@@ -12,7 +12,8 @@
   <div class="page-intro anim"><div><h2>مدیریت مشتریان</h2><p>اطلاعات مشتری و سابقهٔ فروش و قرض هر مشتری را دنبال کنید.</p></div><div class="page-actions"><button type="button" class="btn btn-gradient" data-customer-create data-bs-toggle="modal" data-bs-target="#customerFormModal"><i class="bi bi-person-plus me-1"></i> افزودن مشتری</button></div></div>
   @if(session('success') || session('error'))<div class="toast-container customer-toast"><div id="customerToast" class="toast baz-toast {{ session('error')?'toast-error':'toast-success' }}" role="status" data-bs-delay="6000"><div class="toast-body"><span class="toast-ico"><i class="bi {{ session('error')?'bi-exclamation-lg':'bi-check-lg' }}"></i></span><p>{{ session('success')??session('error') }}</p><button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="بستن"></button></div></div></div>@endif
   @if($errors->any())<div class="alert alert-danger"><ul class="mb-0">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
-  <section class="panel anim"><div class="panel-head flex-wrap gap-3"><div><h3>فهرست مشتریان</h3><p>نتایج: {{ $customers->total() }}</p></div><form class="d-flex gap-2" method="GET" action="{{ route('all.customers') }}"><input class="form-control" type="search" name="search" value="{{ $search }}" placeholder="نام، شماره یا ایمیل"><button class="btn btn-soft" type="submit"><i class="bi bi-search"></i></button></form></div>
+  <section class="panel anim"><div class="panel-head flex-wrap gap-3"><div><h3>فهرست مشتریان</h3><p>نتایج: {{ $customers->total() }}</p></div><form class="d-flex gap-2" method="GET" action="{{ route('all.customers') }}"><input type="hidden" name="per_page" value="{{ $perPage }}"><input class="form-control" type="search" name="search" value="{{ $search }}" placeholder="نام، شماره یا ایمیل"><button class="btn btn-soft" type="submit"><i class="bi bi-search"></i></button></form></div>
+    <x-table-toolbar :paginator="$customers" :per-page="$perPage" />
     <div class="table-responsive"><table class="table table-modern mb-0"><thead><tr><th>شماره</th><th>نام</th><th>شماره تماس</th><th>ایمیل</th><th>تعداد فروش</th><th>قرض USD</th><th>قرض AFN</th><th>عملیات</th></tr></thead><tbody>
       @forelse($customers as $customer)
         <tr><td>{{ $customers->firstItem()+$loop->index }}</td><td><a href="{{ route('customers.show',$customer->customer_id) }}"><strong>{{ $customer->name }}</strong></a></td><td>{{ $customer->phone ?: '—' }}</td><td>{{ $customer->email ?: '—' }}</td><td>{{ $customer->sales_count }}</td><td dir="ltr" class="text-end">{{ number_format((float)$customer->outstanding_due_usd,2) }} $</td><td dir="ltr" class="text-end">{{ number_format((float)$customer->outstanding_due_afn,2) }} ؋</td><td><div class="d-flex gap-1">
@@ -22,7 +23,7 @@
         </div></td></tr>
       @empty<tr><td colspan="8" class="text-center py-5"><div class="empty-state"><i class="bi bi-people"></i><strong>{{ $search?'مشتری پیدا نشد':'هنوز مشتری ثبت نشده است' }}</strong><p>{{ $search?'جستجوی دیگری را امتحان کنید.':'مشتری از همین صفحه یا هنگام ثبت فروش قابل افزودن است.' }}</p></div></td></tr>@endforelse
     </tbody></table></div>
-    @if($customers->hasPages())<div class="p-3">{{ $customers->links() }}</div>@endif
+    <x-table-pagination :paginator="$customers" />
   </section>
 </main>
 

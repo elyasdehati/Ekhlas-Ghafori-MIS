@@ -27,7 +27,7 @@
   .branch-page .pipeline-path{fill:none;stroke:rgba(99,102,241,.32);stroke-width:2;stroke-dasharray:6 7}
   .branch-page .pipeline-particle{fill:#22d3ee;filter:drop-shadow(0 0 4px rgba(34,211,238,.8))}
   .branch-page .branch-table td,.branch-page .branch-table th{vertical-align:middle;white-space:nowrap}
-  .branch-page .branch-note{max-width:260px;overflow:hidden;text-overflow:ellipsis}
+  .branch-page .branch-note{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .branch-page .branch-actions{display:flex;align-items:center;gap:.35rem}
   .branch-page .action-icon{border:0;background:transparent;padding:.35rem .5rem;color:#4f46e5}.branch-page .action-icon.delete{color:#e11d48}
   .branch-page .filter-form .form-control,.branch-page .filter-form .form-select{min-width:min(220px,100%)}
@@ -99,12 +99,13 @@
 
   <section class="panel anim">
     <div class="panel-head flex-wrap gap-3"><div><h3>فهرست شعبه‌ها</h3><p>تعداد نتایج: {{ $branches->total() }}</p></div>
-      <form class="filter-form d-flex flex-wrap gap-2" method="GET" action="{{ route('all.branches') }}" role="search">
+      <form class="filter-form d-flex flex-wrap gap-2" method="GET" action="{{ route('all.branches') }}" role="search"><input type="hidden" name="per_page" value="{{ $perPage }}">
         <input type="search" name="search" class="form-control" value="{{ $search }}" placeholder="جستجوی نام، موقعیت یا یادداشت" aria-label="جستجوی شعبه‌ها">
         <select name="warehouse_id" class="form-select" aria-label="فیلتر ارتباط گدام"><option value="">همهٔ ارتباط‌ها</option>@foreach($warehouses as $warehouse)<option value="{{ $warehouse->warehouse_id }}" @selected((string)$selectedWarehouse === (string)$warehouse->warehouse_id)>{{ $warehouse->location }}</option>@endforeach</select>
         <button type="submit" class="btn btn-soft"><i class="bi bi-search"></i> جستجو</button>
       </form>
     </div>
+    <x-table-toolbar :paginator="$branches" :per-page="$perPage" />
     <div class="table-responsive"><table class="table table-modern branch-table mb-0"><thead><tr><th>شماره</th><th>شناسه</th><th>نام شعبه</th><th>موقعیت</th><th>محصول موجود</th><th>مجموع موجودی</th><th>یادداشت</th><th>عملیات</th></tr></thead><tbody>
       @forelse($branches as $branch)
         <tr><td>{{ $branches->firstItem() + $loop->index }}</td><td>{{ $branch->branch_id }}</td><td><strong>{{ $branch->name }}</strong> @if($branch->is_main)<span class="badge text-bg-primary">شعبهٔ اصلی</span>@endif</td><td>{{ $branch->location }}</td><td>{{ $branch->product_count }}</td><td dir="ltr" class="text-end">{{ number_format((float)($branch->total_quantity ?? 0),3) }}</td><td class="branch-note" title="{{ $branch->note }}">{{ $branch->note ?: '—' }}</td><td><div class="branch-actions">
@@ -115,7 +116,7 @@
         </div></td></tr>
       @empty<tr><td colspan="8" class="text-center py-5"><div class="empty-state"><i class="bi bi-shop"></i><strong>{{ $search || $selectedWarehouse ? 'نتیجه‌ای پیدا نشد' : 'هنوز شعبه‌ای ثبت نشده است' }}</strong><p>{{ $search || $selectedWarehouse ? 'عبارت جستجو یا فیلتر دیگری را امتحان کنید.' : 'برای شروع، اولین شعبه را ثبت کنید.' }}</p></div></td></tr>@endforelse
     </tbody></table></div>
-    @if($branches->hasPages())<div class="p-3">{{ $branches->links() }}</div>@endif
+    <x-table-pagination :paginator="$branches" />
   </section>
 </main>
 

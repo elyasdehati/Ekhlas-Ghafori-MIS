@@ -43,8 +43,9 @@
 
   <section class="panel anim">
     <div class="panel-head flex-wrap gap-3"><div><h3>تاریخچهٔ خرید</h3><p>تعداد خریدها: {{ $purchases->total() }}</p></div>
-      <form method="GET" action="{{ route('all.purchases') }}" class="d-flex gap-2" role="search"><input class="form-control" type="search" name="search" value="{{ $search }}" placeholder="جستجو بر اساس شناسه، تأمین‌کننده یا وضعیت" aria-label="جستجوی خریدها"><button class="btn btn-soft" type="submit"><i class="bi bi-search"></i><span class="visually-hidden">جستجو</span></button>@if($search)<a class="btn btn-soft" href="{{ route('all.purchases') }}">پاک‌کردن</a>@endif</form>
+      <form method="GET" action="{{ route('all.purchases') }}" class="d-flex gap-2" role="search"><input type="hidden" name="per_page" value="{{ $perPage }}"><input class="form-control" type="search" name="search" value="{{ $search }}" placeholder="جستجو بر اساس شناسه، تأمین‌کننده یا وضعیت" aria-label="جستجوی خریدها"><button class="btn btn-soft" type="submit"><i class="bi bi-search"></i><span class="visually-hidden">جستجو</span></button>@if($search)<a class="btn btn-soft" href="{{ route('all.purchases') }}">پاک‌کردن</a>@endif</form>
     </div>
+    <x-table-toolbar :paginator="$purchases" :per-page="$perPage" />
     <div class="table-responsive"><table class="table table-modern mb-0"><thead><tr><th>شناسهٔ خرید</th><th>تأمین‌کننده</th><th>گدام دریافت</th><th>تاریخ خرید</th><th>ارز</th><th>مبلغ کل</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>
       @forelse($purchases as $purchase)
         <tr><td>#{{ $purchase->purchase_id }}</td><td>{{ $purchase->supplier?->name ?? '—' }}</td><td>{{ $purchase->warehouse?->location ?? '—' }}</td><td>{{ $purchase->date?->format('Y/m/d') }}</td><td>USD</td><td>{{ number_format((float)$purchase->total_cost, 2) }} USD<small class="d-block text-muted">پرداخت: {{ number_format((float)$purchase->amount_paid,2) }} · باقی: {{ number_format(max(0,(float)$purchase->total_cost-(float)$purchase->amount_paid),2) }} USD</small></td>
@@ -56,7 +57,7 @@
         </tr>
       @empty<tr><td colspan="8" class="text-center py-4">هنوز خریدی ثبت نشده است.</td></tr>@endforelse
     </tbody></table></div>
-    @if($purchases->hasPages())<div class="p-3">{{ $purchases->links() }}</div>@endif
+    <x-table-pagination :paginator="$purchases" />
   </section>
 </main>
 

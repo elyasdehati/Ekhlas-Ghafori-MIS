@@ -4,15 +4,18 @@ namespace App\Http\Controllers\backend;
 
 use App\Http\Controllers\Controller;
 use App\Models\Warehouse;
+use App\Support\TablePagination;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 
 class WarehouseController extends Controller
 {
-    public function AllWarehouses()
+    public function AllWarehouses(Request $request)
     {
+        $perPage = TablePagination::perPage($request);
         return view('user.backend.warehouse.index', [
-            'warehouses' => Warehouse::orderByDesc('warehouse_id')->get(),
+            'warehouses' => Warehouse::orderByDesc('warehouse_id')->paginate($perPage)->withQueryString(),
+            'perPage' => $perPage,
         ]);
     }
 

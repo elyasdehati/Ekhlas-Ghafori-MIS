@@ -10,6 +10,7 @@ use App\Models\Supplier;
 use App\Models\Warehouse;
 use App\Services\AccountPosting;
 use App\Services\ExchangeRateService;
+use App\Support\TablePagination;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +23,7 @@ class PurchaseController extends Controller
 
     public function AllPurchases(Request $request)
     {
+        $perPage = TablePagination::perPage($request);
         $search = trim((string) $request->query('search', ''));
         $purchases = Purchase::query()
             ->with(['supplier', 'warehouse', 'items'])
@@ -34,7 +36,7 @@ class PurchaseController extends Controller
                         ->orWhereHas('supplier', fn ($supplier) => $supplier->where('name', 'like', "%{$search}%"));
                 });
             })
-            ->orderByDesc('date')->orderByDesc('purchase_id')->paginate(15)->withQueryString();
+            ->orderByDesc('date')->orderByDesc('purchase_id')->paginate($perPage)->withQueryString();
 
         $products = Product::orderBy('name')->get();
         return view('user.backend.purchase.index', [
@@ -46,6 +48,7 @@ class PurchaseController extends Controller
             'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
             'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
             'search' => $search,
+            'perPage' => $perPage,
         ]);
     }
 
@@ -118,20 +121,22 @@ class PurchaseController extends Controller
             : 'خرید لغو شد.');
     }
 
-    public function ViewPurchase(int $purchaseId)
+    public function ViewPurchase(Request $request, int $purchaseId)
     {
-        $purchase = Purchase::with(['supplier', 'warehouse', 'items.product'])->findOrFail($purchaseId);
-        $purchase->items->each(function (PurchaseItem $item) {
+        $perPage = TablePagination::perPage($request);
+        $purchase = Purchase::with(['supplier', 'warehouse'])->findOrFail($purchaseId);
+        $items = $purchase->items()->with('product')->paginate($perPage)->withQueryString();
+        $items->getCollection()->each(function (PurchaseItem $item) {
             $item->line_total = $this->formatMinor($this->lineTotalMinor($item->quantity, $item->unit_cost));
         });
-        $productsMinor = '0';
-        foreach ($purchase->items as $item) {
-            $productsMinor = $this->bigAdd($productsMinor, $this->lineTotalMinor($item->quantity, $item->unit_cost));
-        }
-        $purchase->products_total = $this->formatMinor($productsMinor);
+        $productsMinor = PurchaseItem::query()->where('purchase_id', $purchaseId)
+            ->sum(DB::raw('ROUND(quantity * unit_cost, 2)'));
+        $purchase->products_total = number_format((float) $productsMinor, 2, '.', '');
 
         return view('user.backend.purchase.show', [
             'purchase' => $purchase,
+            'items' => $items,
+            'perPage' => $perPage,
             'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
             'remainingDue' => $this->formatMinor($this->bigCompare($this->toScaledInteger($purchase->total_cost, 2), $this->toScaledInteger($purchase->amount_paid, 2)) > 0
                 ? $this->bigSubtract($this->toScaledInteger($purchase->total_cost, 2), $this->toScaledInteger($purchase->amount_paid, 2)) : '0'),

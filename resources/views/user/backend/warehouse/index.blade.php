@@ -7,7 +7,7 @@
   .warehouse-page .warehouse-toast{position:fixed;top:1rem;right:1rem;z-index:1090;width:min(360px,calc(100vw - 2rem))}
   .warehouse-page .warehouse-action{border:0;background:transparent;padding:.35rem .5rem;color:#4f46e5}
   .warehouse-page .warehouse-action.delete{color:#e11d48}
-  .warehouse-page .warehouse-note{min-width:180px;max-width:420px;white-space:pre-wrap;overflow-wrap:anywhere}
+  .warehouse-page .warehouse-note{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #addWarehouseModal .modal-header,#editWarehouseModal .modal-header,#viewWarehouseModal .modal-header{position:relative;padding-left:3rem}
   #addWarehouseModal .modal-header .btn-close,#editWarehouseModal .modal-header .btn-close,#viewWarehouseModal .modal-header .btn-close{position:absolute;top:1.25rem;left:1.25rem;margin:0}
   html[data-bs-theme="dark"] .warehouse-delete-alert{background:var(--surface)!important;color:var(--text)!important;border:1px solid var(--border)}
@@ -28,10 +28,11 @@
   @endif
 
   <section class="panel anim">
-    <div class="panel-head"><div><h3>فهرست گدام ها</h3><p>تعداد گدام ها: {{ $warehouses->count() }}</p></div></div>
+    <div class="panel-head"><div><h3>فهرست گدام ها</h3><p>تعداد گدام ها: {{ $warehouses->total() }}</p></div></div>
+    <x-table-toolbar :paginator="$warehouses" :per-page="$perPage" />
     <div class="table-responsive"><table class="table table-modern mb-0"><thead><tr><th>شماره</th><th>شناسهٔ گدام</th><th>موقعیت</th><th>یادداشت</th><th>عملیات</th></tr></thead><tbody>
       @forelse($warehouses as $warehouse)
-        <tr><td>{{ $loop->iteration }}</td><td>{{ $warehouse->warehouse_id }}</td><td><strong>{{ $warehouse->location }}</strong></td><td class="warehouse-note">{{ $warehouse->note ?: '—' }}</td><td><div class="d-flex align-items-center gap-1">
+        <tr><td>{{ $warehouses->firstItem() + $loop->index }}</td><td>{{ $warehouse->warehouse_id }}</td><td><strong>{{ $warehouse->location }}</strong></td><td class="warehouse-note">{{ $warehouse->note ?: '—' }}</td><td><div class="d-flex align-items-center gap-1">
           <button type="button" class="warehouse-action" title="مشاهده" aria-label="مشاهدهٔ گدام" data-bs-toggle="modal" data-bs-target="#viewWarehouseModal" data-id="{{ $warehouse->warehouse_id }}" data-location="{{ $warehouse->location }}" data-note="{{ $warehouse->note }}"><i class="bi bi-eye"></i></button>
           <button type="button" class="warehouse-action" title="ویرایش" aria-label="ویرایش گدام" data-warehouse-edit data-bs-toggle="modal" data-bs-target="#editWarehouseModal" data-id="{{ $warehouse->warehouse_id }}" data-action="{{ route('warehouses.update', $warehouse->warehouse_id) }}" data-location="{{ $warehouse->location }}" data-note="{{ $warehouse->note }}"><i class="bi bi-pencil-square"></i></button>
           <form method="POST" action="{{ route('warehouses.destroy', $warehouse->warehouse_id) }}" class="warehouse-delete-form">@csrf @method('DELETE')<button type="submit" class="warehouse-action delete" title="حذف" aria-label="حذف گدام"><i class="bi bi-trash3"></i></button></form>
@@ -39,7 +40,7 @@
       @empty
         <tr><td colspan="5" class="text-center py-4">هنوز گدامی ثبت نشده است.</td></tr>
       @endforelse
-    </tbody></table></div>
+    </tbody></table></div><x-table-pagination :paginator="$warehouses" />
   </section>
 </main>
 

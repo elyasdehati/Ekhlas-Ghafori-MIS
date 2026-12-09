@@ -8,6 +8,7 @@ use App\Models\Due;
 use App\Models\Purchase;
 use App\Models\Sale;
 use App\Services\AccountPosting;
+use App\Support\TablePagination;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -16,6 +17,7 @@ class DueController extends Controller
 {
     public function AllDues(Request $request)
     {
+        $perPage = TablePagination::perPage($request);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
         ]);
@@ -27,7 +29,7 @@ class DueController extends Controller
                 ->orWhereHas('customer', fn ($customer) => $customer->where('name', 'like', "%{$search}%")
                     ->orWhere('phone', 'like', "%{$search}%"))))
             ->orderByDesc('sale_date')->orderByDesc('sale_id')
-            ->paginate(10, ['*'], 'product_dues_page')->withQueryString();
+            ->paginate($perPage, ['*'], 'product_dues_page')->withQueryString();
 
         $branchDues = Sale::query()->where('sale_type', 'BRANCH')->whereRaw(Sale::calculatedDueSql().' > 0')
             ->with(['buyerBranch', 'items'])->when($search !== '', fn ($query) => $query->where(fn ($q) => $q
@@ -35,7 +37,7 @@ class DueController extends Controller
                 ->orWhereHas('buyerBranch', fn ($branch) => $branch->where('name', 'like', "%{$search}%")
                     ->orWhere('location', 'like', "%{$search}%"))))
             ->orderByDesc('sale_date')->orderByDesc('sale_id')
-            ->paginate(10, ['*'], 'branch_dues_page')->withQueryString();
+            ->paginate($perPage, ['*'], 'branch_dues_page')->withQueryString();
 
         $purchaseDues = Purchase::query()->where('status', '!=', 'cancelled')
             ->whereRaw('CAST(total_cost AS DECIMAL(18,2)) > CAST(amount_paid AS DECIMAL(18,2))')
@@ -43,7 +45,7 @@ class DueController extends Controller
                 ->where('purchase_id', 'like', "%{$search}%")
                 ->orWhereHas('supplier', fn ($supplier) => $supplier->where('name', 'like', "%{$search}%"))))
             ->orderByDesc('date')->orderByDesc('purchase_id')
-            ->paginate(10, ['*'], 'purchase_dues_page')->withQueryString();
+            ->paginate($perPage, ['*'], 'purchase_dues_page')->withQueryString();
 
         $saleController = app(SaleController::class);
         $productDues->getCollection()->each(fn (Sale $sale) => $saleController->decorateSaleFinancials($sale));
@@ -55,7 +57,7 @@ class DueController extends Controller
                 ->orWhere('debtor_name', 'like', "%{$search}%")
                 ->orWhere('note', 'like', "%{$search}%")))
             ->orderByDesc('due_date')->orderByDesc('id')
-            ->paginate(10, ['*'], 'other_dues_page')->withQueryString();
+            ->paginate($perPage, ['*'], 'other_dues_page')->withQueryString();
 
         return view('user.backend.due.index', [
             'productDues' => $productDues,
@@ -63,6 +65,7 @@ class DueController extends Controller
             'purchaseDues' => $purchaseDues,
             'otherDues' => $otherDues,
             'search' => $search,
+            'perPage' => $perPage,
             'productDueCount' => Sale::where('sale_type', 'CUSTOMER')->whereRaw(Sale::calculatedDueSql().' > 0')->count(),
             'branchDueCount' => Sale::where('sale_type', 'BRANCH')->whereRaw(Sale::calculatedDueSql().' > 0')->count(),
             'purchaseDueCount' => Purchase::where('status', '!=', 'cancelled')->whereRaw('CAST(total_cost AS DECIMAL(18,2)) > CAST(amount_paid AS DECIMAL(18,2))')->count(),

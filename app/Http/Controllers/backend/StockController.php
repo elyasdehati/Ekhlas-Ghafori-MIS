@@ -9,6 +9,7 @@ use App\Models\Purchase;
 use App\Models\Stock;
 use App\Models\StockTransfer;
 use App\Models\Warehouse;
+use App\Support\TablePagination;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +22,7 @@ class StockController extends Controller
 
     public function AllStocks(Request $request)
     {
+        $perPage = TablePagination::perPage($request);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
             'warehouse_id' => ['nullable', 'integer', Rule::exists('warehouses', 'warehouse_id')],
@@ -92,7 +94,8 @@ class StockController extends Controller
             ];
         })->values();
         return view('user.backend.stock.index', [
-            'transfers' => $transferQuery->paginate(10, ['*'], 'transfers_page')->withQueryString(),
+            'transfers' => $transferQuery->paginate($perPage, ['*'], 'transfers_page')->withQueryString(),
+            'perPage' => $perPage,
             'products' => $products,
             'purchaseUnitCostsUsd' => $purchaseUnitCostsUsd,
             'warehouses' => Warehouse::orderBy('location')->get(),

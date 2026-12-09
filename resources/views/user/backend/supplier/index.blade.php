@@ -5,8 +5,6 @@
 <style>
   .supplier-page .page-intro p { font-size: .95rem; }
   .supplier-page .panel-head h3 { font-size: 1.1rem; }
-  .supplier-page .table-modern > thead th { font-size: .9rem; }
-  .supplier-page .table-modern td { font-size: .95rem; }
   .supplier-page .supplier-edit { color: #4f46e5; background: rgba(99, 102, 241, .1); border-color: rgba(99, 102, 241, .2); }
   .supplier-page .supplier-edit:hover { color: #4338ca; background: rgba(99, 102, 241, .18); }
   .supplier-page .supplier-delete { color: #e11d48; background: rgba(244, 63, 94, .1); border-color: rgba(244, 63, 94, .2); }
@@ -49,6 +47,7 @@
     <div class="panel-head">
       <div><h3>فهرست تأمین‌کنندگان</h3></div>
     </div>
+    <x-table-toolbar :paginator="$suppliers" :per-page="$perPage" />
     <div class="table-responsive">
       <table class="table table-modern mb-0">
         <thead>
@@ -64,7 +63,7 @@
         <tbody>
           @forelse(($suppliers ?? collect()) as $supplier)
             <tr>
-              <td>{{ $loop->iteration }}</td>
+              <td>{{ $suppliers->firstItem() + $loop->index }}</td>
               <td>{{ $supplier->supplier_id }}</td>
               <td><strong>{{ $supplier->name }}</strong></td>
               <td>{{ $supplier->country ?: '—' }}</td>
@@ -91,6 +90,7 @@
         </tbody>
       </table>
     </div>
+    <x-table-pagination :paginator="$suppliers" />
   </section>
 </main>
 

@@ -11,6 +11,7 @@ use App\Models\SaleItem;
 use App\Models\Stock;
 use App\Models\Warehouse;
 use App\Services\AccountPosting;
+use App\Support\TablePagination;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,6 +24,7 @@ class SaleController extends Controller
 
     public function AllSales(Request $request)
     {
+        $perPage = TablePagination::perPage($request);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
             'currency' => ['nullable', Rule::in(['USD', 'AFN'])],
@@ -41,11 +43,12 @@ class SaleController extends Controller
             ->when($filters['currency'] ?? null, fn ($query, $currency) => $query->where('currency', $currency))
             ->when(($filters['payment'] ?? null) === 'due', fn ($query) => $query->whereRaw(Sale::calculatedDueSql().' > 0'))
             ->when(($filters['payment'] ?? null) === 'paid', fn ($query) => $query->whereRaw(Sale::calculatedDueSql().' = 0'))
-            ->orderByDesc('sale_date')->orderByDesc('sale_id')->paginate(15)->withQueryString();
+            ->orderByDesc('sale_date')->orderByDesc('sale_id')->paginate($perPage)->withQueryString();
         $sales->getCollection()->each(fn (Sale $sale) => $this->decorateSaleFinancials($sale));
 
         return view('user.backend.sale.index', [
             'sales' => $sales,
+            'perPage' => $perPage,
             'search' => $search,
             'filters' => $filters,
             'saleCount' => Sale::where('sale_type', 'CUSTOMER')->count(),
@@ -206,13 +209,41 @@ class SaleController extends Controller
         return redirect()->route('all.sales')->with('success', $duplicate ? 'این درخواست فروش قبلاً ثبت شده بود.' : 'فروش با موفقیت ثبت شد.');
     }
 
-    public function ShowSale(int $saleId)
+    public function ShowSale(Request $request, int $saleId)
     {
-        $sale = Sale::with(['customer', 'sellerBranch', 'sellerWarehouse', 'buyerBranch', 'items.product'])
+        $perPage = TablePagination::perPage($request);
+        $sale = Sale::with(['customer', 'sellerBranch', 'sellerWarehouse', 'buyerBranch'])
             ->findOrFail($saleId);
-        $this->decorateSaleFinancials($sale);
+        $exchangeRate = $sale->currency === 'USD' ? '1' : (string) $sale->exchange_rate;
+        $costExpression = $sale->currency === 'USD'
+            ? 'ROUND(quantity * unit_cost_usd, 2)'
+            : 'ROUND(ROUND(quantity * unit_cost_usd, 2) * ?, 2)';
+        $bindings = $sale->currency === 'USD' ? [] : [$exchangeRate];
+        $totals = $sale->items()->selectRaw(
+            'COALESCE(SUM(ROUND(quantity * unit_price, 2)), 0) AS revenue_total, COALESCE(SUM('.$costExpression.'), 0) AS cost_total',
+            $bindings
+        )->first();
+        $revenue = $this->toScaledInteger((string) $totals->revenue_total, 2);
+        $cost = $this->toScaledInteger((string) $totals->cost_total, 2);
+        $paid = $this->toScaledInteger((string) $sale->amount_paid, 2);
+        $sale->setAttribute('display_total_amount', $this->formatMinor($revenue));
+        $sale->setAttribute('display_total_cost', $this->formatMinor($cost));
+        $sale->setAttribute('display_amount_paid', $this->formatMinor($paid));
+        $sale->setAttribute('display_due_amount', $this->formatMinor($this->bigCompare($paid, $revenue) >= 0 ? '0' : $this->bigSubtract($revenue, $paid)));
+        $sale->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($revenue, $cost)));
+        $items = $sale->items()->with('product')->paginate($perPage)->withQueryString();
+        foreach ($items as $item) {
+            $quantity = $this->toScaledInteger((string) $item->quantity, 3);
+            $lineRevenue = $this->lineAmountMinor($quantity, $this->toScaledInteger((string) $item->unit_price, 4));
+            $lineCostUsd = $this->lineAmountMinor($quantity, $this->toScaledInteger((string) $item->unit_cost_usd, 4));
+            $lineCost = $sale->currency === 'USD' ? $lineCostUsd
+                : $this->divideRounded($this->bigMultiply($lineCostUsd, $this->toScaledInteger($exchangeRate, 6)), '1000000');
+            $item->setAttribute('display_total_price', $this->formatMinor($lineRevenue));
+            $item->setAttribute('display_cost_amount', $this->formatMinor($lineCost));
+            $item->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($lineRevenue, $lineCost)));
+        }
 
-        return view('user.backend.sale.show', ['sale' => $sale, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts()]);
+        return view('user.backend.sale.show', ['sale' => $sale, 'items' => $items, 'perPage' => $perPage, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts()]);
     }
 
     public function EditSale(int $saleId)

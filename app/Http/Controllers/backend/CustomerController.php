@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\SaleController;
 use App\Models\Customer;
 use App\Models\Sale;
+use App\Support\TablePagination;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -14,6 +15,7 @@ class CustomerController extends Controller
 {
     public function AllCustomers(Request $request)
     {
+        $perPage = TablePagination::perPage($request);
         $search = trim((string) $request->query('search', ''));
         $customers = Customer::query()
             ->withCount('sales')
@@ -27,13 +29,14 @@ class CustomerController extends Controller
                 ->where('name', 'like', "%{$search}%")
                 ->orWhere('phone', 'like', "%{$search}%")
                 ->orWhere('email', 'like', "%{$search}%")))
-            ->orderBy('name')->paginate(15)->withQueryString();
+            ->orderBy('name')->paginate($perPage)->withQueryString();
 
-        return view('user.backend.customer.index', compact('customers', 'search'));
+        return view('user.backend.customer.index', compact('customers', 'search', 'perPage'));
     }
 
-    public function ShowCustomer(int $customerId)
+    public function ShowCustomer(Request $request, int $customerId)
     {
+        $perPage = TablePagination::perPage($request);
         $customer = Customer::withCount('sales')
             ->selectSub(fn ($query) => $query->from('sales as customer_sales')
                 ->selectRaw('COALESCE(SUM('.Sale::calculatedDueSql('customer_sales').'), 0)')
@@ -43,10 +46,10 @@ class CustomerController extends Controller
                 ->whereColumn('customer_sales.customer_id', 'customers.customer_id')->where('customer_sales.currency', 'AFN'), 'outstanding_due_afn')
             ->findOrFail($customerId);
         $sales = $customer->sales()->with(['items.product', 'sellerBranch', 'sellerWarehouse', 'buyerBranch'])
-            ->orderByDesc('sale_date')->orderByDesc('sale_id')->paginate(15)->withQueryString();
+            ->orderByDesc('sale_date')->orderByDesc('sale_id')->paginate($perPage)->withQueryString();
         $sales->getCollection()->each(fn ($sale) => app(SaleController::class)->decorateSaleFinancials($sale));
 
-        return view('user.backend.customer.show', compact('customer', 'sales'));
+        return view('user.backend.customer.show', compact('customer', 'sales', 'perPage'));
     }
 
     public function StoreCustomer(Request $request)

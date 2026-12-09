@@ -5,6 +5,7 @@ namespace App\Http\Controllers\backend;
 use App\Http\Controllers\Controller;
 use App\Models\Expense;
 use App\Services\AccountPosting;
+use App\Support\TablePagination;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -14,6 +15,7 @@ class ExpenseController extends Controller
 {
     public function AllExpenses(Request $request)
     {
+        $perPage = TablePagination::perPage($request);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
             'currency' => ['nullable', Rule::in(['USD', 'AFN'])],
@@ -27,13 +29,14 @@ class ExpenseController extends Controller
                 ->orWhere('note', 'like', "%{$search}%")))
             ->when($filters['currency'] ?? null, fn ($query, $currency) => $query->where('currency', $currency))
             ->orderByDesc('expense_date')->orderByDesc('id')
-            ->paginate(15)->withQueryString();
+            ->paginate($perPage)->withQueryString();
 
         return view('user.backend.expense.index', [
             'expenses' => $expenses,
             'search' => $search,
             'filters' => $filters,
             'expenseCount' => Expense::count(),
+            'perPage' => $perPage,
             'totalUsd' => Expense::where('currency', 'USD')->sum('amount'),
             'totalAfn' => Expense::where('currency', 'AFN')->sum('amount'),
         ]);

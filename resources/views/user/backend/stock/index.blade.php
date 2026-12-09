@@ -27,7 +27,7 @@
   .stock-page .summary-value[dir="ltr"]{direction:ltr;unicode-bidi:isolate;text-align:right}
   #transferQuantity{direction:ltr;text-align:left}
   #detailStockQuantity,#detailTransferQuantity{direction:ltr;text-align:right;unicode-bidi:isolate}
-  .stock-page .stock-note{max-width:360px;overflow-wrap:anywhere;white-space:pre-wrap}
+  .stock-page .stock-note{max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .stock-page .summary-card{height:100%;border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:1rem 1.1rem;display:flex;align-items:center;gap:.85rem}
   .stock-page .summary-icon{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:rgba(99,102,241,.12);color:#4f46e5;font-size:1.25rem;flex:none}
   .stock-page .summary-label{font-size:.85rem;color:var(--muted,#64748b)}
@@ -69,7 +69,8 @@
   </section>
 
   <section class="panel anim">
-    <div class="panel-head flex-wrap gap-3"><div><h3>تاریخچهٔ انتقال موجودی</h3><p>تعداد انتقال‌ها: {{ $transfers->total() }}</p></div><form class="filter-form d-flex flex-wrap gap-2" method="GET" action="{{ route('all.stocks') }}" role="search"><input type="search" class="form-control" name="search" value="{{ $search }}" placeholder="جستجوی محصول یا انتقال"><select name="warehouse_id" class="form-select" aria-label="فیلتر گدام"><option value="">همهٔ گدام‌ها</option>@foreach($warehouses as $warehouse)<option value="{{ $warehouse->warehouse_id }}" @selected((string)$selectedWarehouse === (string)$warehouse->warehouse_id)>{{ $warehouse->location }}</option>@endforeach</select><select name="branch_id" class="form-select" aria-label="فیلتر شعبه"><option value="">همهٔ شعبه‌ها</option>@foreach($branches as $branch)<option value="{{ $branch->branch_id }}" @selected((string)$selectedBranch === (string)$branch->branch_id)>{{ $branch->name }}</option>@endforeach</select><select name="transfer_status" class="form-select" aria-label="فیلتر وضعیت انتقال"><option value="">همهٔ وضعیت‌های انتقال</option><option value="completed" @selected($selectedTransferStatus==='completed')>تکمیل‌شده</option><option value="cancelled" @selected($selectedTransferStatus==='cancelled')>لغوشده</option></select><select name="transfer_location_type" class="form-select" aria-label="فیلتر نوع موقعیت انتقال"><option value="">همهٔ موقعیت‌ها</option><option value="warehouse" @selected($selectedTransferLocationType==='warehouse')>شامل گدام</option><option value="branch" @selected($selectedTransferLocationType==='branch')>شامل شعبه</option></select><button class="btn btn-soft" type="submit"><i class="bi bi-search"></i> پالایش انتقال‌ها</button></form></div>
+    <div class="panel-head flex-wrap gap-3"><div><h3>تاریخچهٔ انتقال موجودی</h3><p>تعداد انتقال‌ها: {{ $transfers->total() }}</p></div><form class="filter-form d-flex flex-wrap gap-2" method="GET" action="{{ route('all.stocks') }}" role="search"><input type="hidden" name="per_page" value="{{ $perPage }}"><input type="search" class="form-control" name="search" value="{{ $search }}" placeholder="جستجوی محصول یا انتقال"><select name="warehouse_id" class="form-select" aria-label="فیلتر گدام"><option value="">همهٔ گدام‌ها</option>@foreach($warehouses as $warehouse)<option value="{{ $warehouse->warehouse_id }}" @selected((string)$selectedWarehouse === (string)$warehouse->warehouse_id)>{{ $warehouse->location }}</option>@endforeach</select><select name="branch_id" class="form-select" aria-label="فیلتر شعبه"><option value="">همهٔ شعبه‌ها</option>@foreach($branches as $branch)<option value="{{ $branch->branch_id }}" @selected((string)$selectedBranch === (string)$branch->branch_id)>{{ $branch->name }}</option>@endforeach</select><select name="transfer_status" class="form-select" aria-label="فیلتر وضعیت انتقال"><option value="">همهٔ وضعیت‌های انتقال</option><option value="completed" @selected($selectedTransferStatus==='completed')>تکمیل‌شده</option><option value="cancelled" @selected($selectedTransferStatus==='cancelled')>لغوشده</option></select><select name="transfer_location_type" class="form-select" aria-label="فیلتر نوع موقعیت انتقال"><option value="">همهٔ موقعیت‌ها</option><option value="warehouse" @selected($selectedTransferLocationType==='warehouse')>شامل گدام</option><option value="branch" @selected($selectedTransferLocationType==='branch')>شامل شعبه</option></select><button class="btn btn-soft" type="submit"><i class="bi bi-search"></i> پالایش انتقال‌ها</button></form></div>
+    <x-table-toolbar :paginator="$transfers" :per-page="$perPage" page-name="transfers_page" />
     <div class="table-responsive"><table class="table table-modern mb-0"><thead><tr><th>شناسه</th><th>محصول</th><th>از موقعیت</th><th>به موقعیت</th><th class="quantity-heading">تعداد</th><th>تاریخ</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>
       @forelse($transfers as $transfer)
         @php($fromName = $transfer->from_location_type === 'warehouse' ? ($transfer->fromWarehouse?->location ?? 'گدام') : ($transfer->fromBranch?->name ?? 'شعبه'))
@@ -85,7 +86,7 @@
         </div></td></tr>
       @empty<tr><td colspan="8" class="text-center py-4">انتقالی ثبت نشده است.</td></tr>@endforelse
     </tbody></table></div>
-    @if($transfers->hasPages())<div class="p-3">{{ $transfers->links() }}</div>@endif
+    <x-table-pagination :paginator="$transfers" />
   </section>
 </main>
 
