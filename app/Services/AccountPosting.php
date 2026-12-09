@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Account;
 use App\Models\AccountTransaction;
+use App\Models\Branch;
 use App\Models\Due;
 use App\Models\Expense;
 use App\Models\Purchase;
@@ -15,13 +16,14 @@ class AccountPosting
 {
     public function mainPaymentAccounts()
     {
-        return Account::query()->whereNull('branch_id')->whereIn('account_type', ['cash', 'bank'])
+        $mainBranchId = $this->mainBranchId();
+        return Account::query()->where('branch_id', $mainBranchId)->whereIn('account_type', ['cash', 'bank'])
             ->where('status', 'active')->orderBy('account_type')->orderBy('name')->get();
     }
 
     public function validMainPaymentAccount(int|string|null $id): bool
     {
-        return $id !== null && Account::query()->where('account_id', $id)->whereNull('branch_id')
+        return $id !== null && Account::query()->where('account_id', $id)->where('branch_id', $this->mainBranchId())
             ->whereIn('account_type', ['cash', 'bank'])->where('status', 'active')->exists();
     }
 
@@ -152,15 +154,21 @@ class AccountPosting
 
     private function controlAccount(string $type): Account
     {
-        return Account::query()->whereNull('branch_id')->where('account_type', $type)->where('status', 'active')->first()
+        return Account::query()->where('branch_id', $this->mainBranchId())->where('account_type', $type)->where('status', 'active')->first()
             ?? throw ValidationException::withMessages(['account' => 'حساب پیش‌فرض فروشگاه اصلی برای '.$type.' پیدا نشد.']);
     }
 
     private function paymentAccount(?int $id): Account
     {
-        $account = $id ? Account::query()->where('account_id', $id)->whereNull('branch_id')
+        $account = $id ? Account::query()->where('account_id', $id)->where('branch_id', $this->mainBranchId())
             ->whereIn('account_type', ['cash', 'bank'])->where('status', 'active')->first() : null;
         return $account ?? throw ValidationException::withMessages(['payment_account_id' => 'حساب فعال نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
+    }
+
+    private function mainBranchId(): ?int
+    {
+        $id = Branch::where('is_main', true)->value('branch_id');
+        return $id === null ? null : (int) $id;
     }
 
     private function post(Account $account, string $direction, string $category, string $amount, string $currency, string $sourceType, int $sourceId, mixed $date, string $description): void

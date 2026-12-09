@@ -27,6 +27,7 @@ class AccountController extends Controller
             'search' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', Rule::in(['active', 'inactive'])],
         ]);
+        $filters['status'] = $filters['status'] ?? 'active';
         $accounts = Account::with('branch')
             ->when(($filters['search'] ?? '') !== '', fn ($q) => $q->where(fn ($sub) => $sub->where('name', 'like', '%'.$filters['search'].'%')->orWhere('account_code', 'like', '%'.$filters['search'].'%')))
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
@@ -34,8 +35,12 @@ class AccountController extends Controller
         $rateInfo = app(ExchangeRateService::class)->saved();
         $rate = $rateInfo['rate'] ?? DB::table('financial_settings')->where('id', 1)->value('usd_to_afn_rate');
 
+        $mainBranch = Branch::where('is_main', true)->first();
+
         return view('user.backend.account.index', [
             'accounts' => $accounts, 'branches' => Branch::orderBy('name')->get(), 'filters' => $filters,
+            'mainBranchId' => $mainBranch?->branch_id,
+            'mainBranch' => $mainBranch,
             'exchangeRate' => (string) ($rate ?? ''), 'exchangeRateSource' => $rateInfo['source_label'] ?? 'نرخ ذخیره‌شده در دسترس نیست',
         ]);
     }
@@ -84,10 +89,24 @@ class AccountController extends Controller
         $totals = $account->transactions()->selectRaw("currency, COALESCE(SUM(CASE WHEN category_type = 'income' THEN amount ELSE 0 END),0) as income_total, COALESCE(SUM(CASE WHEN category_type = 'expense' THEN amount ELSE 0 END),0) as expense_total")
             ->groupBy('currency')->get()->keyBy('currency');
         if ($account->branch_id && $account->account_type === 'general') {
-            $operatingAccounts = Account::query()->where('branch_id', $account->branch_id)
-                ->whereIn('account_type', ['income', 'expense'])->get()->keyBy('account_type');
-            $incomeBalances = $operatingAccounts->get('income')?->balances() ?? ['USD' => '0.00', 'AFN' => '0.00'];
-            $expenseBalances = $operatingAccounts->get('expense')?->balances() ?? ['USD' => '0.00', 'AFN' => '0.00'];
+            $isMainBranch = (bool) Branch::where('branch_id', $account->branch_id)->value('is_main');
+            $operatingAccounts = Account::query()->whereIn('account_type', ['income', 'expense'])->where('status', 'active')
+                ->when($isMainBranch, fn ($query) => $query->whereNotNull('branch_id')->where('branch_id', '!=', $account->branch_id),
+                    fn ($query) => $query->where('branch_id', $account->branch_id))->get();
+            $incomeBalances = ['USD' => '0.00', 'AFN' => '0.00'];
+            $expenseBalances = ['USD' => '0.00', 'AFN' => '0.00'];
+            foreach ($operatingAccounts as $operatingAccount) {
+                $accountBalances = $operatingAccount->balances();
+                foreach (['USD', 'AFN'] as $currency) {
+                    $target = $operatingAccount->account_type === 'income' ? 'incomeBalances' : 'expenseBalances';
+                    $targetValues = $$target;
+                    $targetValues[$currency] = (string) DB::selectOne(
+                        'SELECT CAST(CAST(? AS DECIMAL(18,2)) + CAST(? AS DECIMAL(18,2)) AS DECIMAL(18,2)) AS amount',
+                        [$targetValues[$currency], $accountBalances[$currency]]
+                    )->amount;
+                    $$target = $targetValues;
+                }
+            }
             $totals = collect();
             foreach (['USD', 'AFN'] as $currency) {
                 $totals->put($currency, (object) [
@@ -266,7 +285,8 @@ class AccountController extends Controller
     private function validated(Request $request, ?Account $account = null): array
     {
         $branchId = $account?->branch_id ?? $request->input('branch_id');
-        $types = $branchId === null || $branchId === '' ? self::MAIN_TYPES : self::BRANCH_TYPES;
+        $branch = $branchId ? Branch::find($branchId) : null;
+        $types = $branchId === null || $branchId === '' || $branch?->is_main ? self::MAIN_TYPES : self::BRANCH_TYPES;
         $codeRule = Rule::unique('accounts', 'account_code');
         if ($account) $codeRule->ignore($account->account_id, 'account_id');
         $data = $request->validate([

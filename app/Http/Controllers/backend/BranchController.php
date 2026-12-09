@@ -4,9 +4,9 @@ namespace App\Http\Controllers\backend;
 
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
-use App\Models\Product;
 use App\Models\StockTransfer;
 use App\Models\Warehouse;
+use App\Services\AccountProvisioner;
 use App\Support\TablePagination;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -99,9 +99,16 @@ class BranchController extends Controller
         DB::transaction(function () use ($branchId) {
             Branch::query()->lockForUpdate()->get();
             $branch = Branch::where('branch_id', $branchId)->firstOrFail();
+            $previousMain = Branch::where('is_main', true)->where('branch_id', '!=', $branchId)->first();
             Branch::query()->update(['is_main' => false]);
             $branch->is_main = true;
             $branch->save();
+
+            $provisioner = app(AccountProvisioner::class);
+            $provisioner->ensureMainBranchAccounts($branch);
+            if ($previousMain) {
+                $provisioner->ensureBranchAccounts($previousMain);
+            }
         });
 
         return redirect()->route('all.branches')->with('success', 'شعبهٔ اصلی فروشگاه تعیین شد. فروش مشتریان از موجودی همین شعبه ثبت می‌شود.');
@@ -146,20 +153,35 @@ class BranchController extends Controller
     {
         $perPage = TablePagination::perPage($request);
         $period = $request->validate([
+            'period' => ['nullable', \Illuminate\Validation\Rule::in(['all', 'daily', 'weekly', 'monthly', 'yearly', 'custom'])],
             'from_date' => ['nullable', 'date'],
             'to_date' => ['nullable', 'date', 'after_or_equal:from_date'],
         ]);
+        $periodKey = $period['period'] ?? 'all';
+        if ($periodKey === 'custom') {
+            $request->validate([
+                'from_date' => ['required', 'date'],
+                'to_date' => ['required', 'date', 'after_or_equal:from_date'],
+            ]);
+        }
         $branch = Branch::findOrFail($branchId);
 
-        $stocks = $branch->stocks()->with('product')->where('quantity', '>', 0)
-            ->orderBy('product_id')->paginate($perPage, ['*'], 'stocks_page')->withQueryString();
-        $purchaseUnitCostsUsd = Product::purchaseUnitCostsUsd($stocks->getCollection()->pluck('product_id'));
+        $periodBounds = match ($periodKey) {
+            'daily' => [now()->startOfDay(), now()->endOfDay()],
+            'weekly' => [now()->startOfWeek(), now()->endOfWeek()],
+            'monthly' => [now()->startOfMonth(), now()->endOfMonth()],
+            'yearly' => [now()->startOfYear(), now()->endOfYear()],
+            'custom' => [\Illuminate\Support\Carbon::parse($period['from_date'])->startOfDay(), \Illuminate\Support\Carbon::parse($period['to_date'])->endOfDay()],
+            default => null,
+        };
 
         $transfers = StockTransfer::query()->with(['product', 'fromWarehouse', 'fromBranch', 'toWarehouse', 'toBranch'])
             ->where(function ($query) use ($branchId) {
                 $query->where(fn ($q) => $q->where('from_location_type', 'branch')->where('from_location_id', $branchId))
                     ->orWhere(fn ($q) => $q->where('to_location_type', 'branch')->where('to_location_id', $branchId));
-            })->orderByDesc('date')->orderByDesc('transfer_id')
+            })
+            ->when($periodBounds, fn ($query, $bounds) => $query->whereBetween('date', $bounds))
+            ->orderByDesc('date')->orderByDesc('transfer_id')
             ->paginate($perPage, ['*'], 'transfers_page')->withQueryString();
 
         $branchTransfers = fn () => StockTransfer::query()->where('status', 'completed')->where(function ($query) use ($branchId) {
@@ -174,21 +196,13 @@ class BranchController extends Controller
             'yearly' => $branchTransfers()->whereYear('date', $today->year)->count(),
             'custom' => null,
         ];
-        if (! empty($period['from_date']) && ! empty($period['to_date'])) {
+        if ($periodKey === 'custom') {
             $transferSummary['custom'] = $branchTransfers()
                 ->whereDate('date', '>=', $period['from_date'])
                 ->whereDate('date', '<=', $period['to_date'])->count();
         }
 
-        $relatedTransfers = StockTransfer::query()->where('status', 'completed')->where(function ($query) use ($branchId) {
-            $query->where(fn ($q) => $q->where('from_location_type', 'warehouse')->where('to_location_type', 'branch')->where('to_location_id', $branchId))
-                ->orWhere(fn ($q) => $q->where('from_location_type', 'branch')->where('from_location_id', $branchId)->where('to_location_type', 'warehouse'));
-        })->get(['from_location_type', 'from_location_id', 'to_location_type', 'to_location_id']);
-        $relatedWarehouseIds = $relatedTransfers->map(fn (StockTransfer $transfer) => (int) ($transfer->from_location_type === 'warehouse' ? $transfer->from_location_id : $transfer->to_location_id))->unique();
-        $relatedWarehouses = Warehouse::query()->whereIn('warehouse_id', $relatedWarehouseIds)
-            ->withSum('stocks as total_quantity', 'quantity')->orderBy('location')->paginate($perPage, ['*'], 'warehouses_page')->withQueryString();
-
-        return view('user.backend.branch.show', compact('branch', 'stocks', 'transfers', 'relatedWarehouses', 'transferSummary', 'period', 'purchaseUnitCostsUsd', 'perPage'));
+        return view('user.backend.branch.show', compact('branch', 'transfers', 'transferSummary', 'period', 'periodKey', 'perPage'));
     }
 
     private function validatedData(Request $request): array

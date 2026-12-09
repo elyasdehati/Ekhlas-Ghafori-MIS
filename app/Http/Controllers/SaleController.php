@@ -46,12 +46,55 @@ class SaleController extends Controller
             ->when(($filters['payment'] ?? null) === 'paid', fn ($query) => $query->whereRaw(Sale::calculatedDueSql().' = 0'))
             ->orderByDesc('sale_date')->orderByDesc('sale_id');
         $period = DatePeriodFilter::apply($sales, $request, 'sale_date');
+        if (($period['period'] ?? '') === 'custom') {
+            $request->validate([
+                'from_date' => ['required', 'date'],
+                'to_date' => ['required', 'date', 'after_or_equal:from_date'],
+            ]);
+        }
         $totalsQuery = (clone $sales)->setEagerLoads([]);
         $totalsQuery->getQuery()->columns = null;
         $totalsQuery->getQuery()->orders = null;
         $saleTotals = $totalsQuery->selectRaw('currency, COALESCE(SUM(total_amount),0) AS total_amount, COALESCE(SUM(amount_paid),0) AS amount_paid, COALESCE(SUM(due_amount),0) AS due_amount, COALESCE(SUM(profit_loss),0) AS profit_loss')->groupBy('currency')->get()->keyBy('currency');
+        $itemTotalsQuery = (clone $sales)->setEagerLoads([]);
+        $itemTotalsQuery->getQuery()->columns = null;
+        $itemTotalsQuery->getQuery()->orders = null;
+        $saleItemTotals = $itemTotalsQuery->join('sale_items', 'sale_items.sale_id', '=', 'sales.sale_id')
+            ->selectRaw('sales.currency, COUNT(sale_items.sale_item_id) AS items_count')->groupBy('sales.currency')->get()->keyBy('currency');
+        $summaryQuery = Sale::query()->where('sale_type', 'CUSTOMER')
+            ->when($period['from_date'] ?? null, fn ($query, $date) => $query->whereDate('sale_date', '>=', $date))
+            ->when($period['to_date'] ?? null, fn ($query, $date) => $query->whereDate('sale_date', '<=', $date));
+        $periodSales = (clone $summaryQuery)->count();
+        $periodTotals = $summaryQuery->selectRaw('currency, COALESCE(SUM(total_amount),0) AS total_amount, COALESCE(SUM(total_cost),0) AS total_cost, COALESCE(SUM(amount_paid),0) AS amount_paid, COALESCE(SUM(due_amount),0) AS due_amount')
+            ->groupBy('currency')->get()->keyBy('currency');
+        $applyPeriod = function ($query, string $column) use ($period) {
+            return $query
+                ->when($period['from_date'] ?? null, fn ($builder, $date) => $builder->whereDate($column, '>=', $date))
+                ->when($period['to_date'] ?? null, fn ($builder, $date) => $builder->whereDate($column, '<=', $date));
+        };
+        $soldProducts = $applyPeriod(DB::table('sale_items as si')
+            ->join('sales as s', 's.sale_id', '=', 'si.sale_id')
+            ->join('products as p', 'p.product_id', '=', 'si.product_id')
+            ->where('s.sale_type', 'CUSTOMER'), 's.sale_date')
+            ->selectRaw("p.product_id, p.name, s.currency, SUM(si.quantity) AS quantity, SUM(ROUND(si.quantity * si.unit_price, 2)) AS sales_total, SUM(CASE WHEN s.currency = 'AFN' THEN ROUND(ROUND(si.quantity * si.unit_cost_usd, 2) * s.exchange_rate, 2) ELSE ROUND(si.quantity * si.unit_cost_usd, 2) END) AS purchase_total")
+            ->groupBy('p.product_id', 'p.name', 's.currency')->orderBy('p.name')->get();
+        $receivedByCustomer = $applyPeriod(DB::table('sales as s')->join('customers as c', 'c.customer_id', '=', 's.customer_id')
+            ->where('s.sale_type', 'CUSTOMER'), 's.sale_date')
+            ->selectRaw('c.customer_id, c.name, s.currency, COUNT(*) AS sales_count, COALESCE(SUM(s.amount_paid),0) AS amount_paid')
+            ->groupBy('c.customer_id', 'c.name', 's.currency')->havingRaw('SUM(s.amount_paid) > 0')->orderBy('c.name')->get();
+        $itemTotalsBySale = DB::table('sale_items')->select('sale_id')
+            ->selectRaw('SUM(ROUND(quantity * unit_price, 2)) AS sale_total')->groupBy('sale_id');
+        $dueByCustomer = $applyPeriod(DB::table('sales as s')
+            ->leftJoinSub($itemTotalsBySale, 'item_totals', 'item_totals.sale_id', '=', 's.sale_id')
+            ->join('customers as c', 'c.customer_id', '=', 's.customer_id')
+            ->where('s.sale_type', 'CUSTOMER'), 's.sale_date')
+            ->whereRaw('COALESCE(item_totals.sale_total, 0) > s.amount_paid')
+            ->selectRaw('c.customer_id, c.name, s.currency, COUNT(*) AS sales_count, SUM(COALESCE(item_totals.sale_total, 0) - s.amount_paid) AS due_total')
+            ->groupBy('c.customer_id', 'c.name', 's.currency')->orderBy('c.name')->get();
         $sales = $sales->paginate($perPage)->withQueryString();
         $sales->getCollection()->each(fn (Sale $sale) => $this->decorateSaleFinancials($sale));
+        $saleFormProducts = Product::where('status', 'active')->orderBy('name')->get();
+        $mainBranch = Branch::where('is_main', true)->first();
 
         return view('user.backend.sale.index', [
             'sales' => $sales,
@@ -60,9 +103,17 @@ class SaleController extends Controller
             'filters' => $filters,
             'period' => $period,
             'saleTotals' => $saleTotals,
-            'saleCount' => Sale::where('sale_type', 'CUSTOMER')->count(),
-            'dueTotalUsd' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'USD')->sum(DB::raw(Sale::calculatedDueSql())),
-            'dueTotalAfn' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'AFN')->sum(DB::raw(Sale::calculatedDueSql())),
+            'saleItemTotals' => $saleItemTotals,
+            'periodSales' => $periodSales,
+            'periodTotals' => $periodTotals,
+            'soldProducts' => $soldProducts,
+            'receivedByCustomer' => $receivedByCustomer,
+            'dueByCustomer' => $dueByCustomer,
+            'products' => $saleFormProducts,
+            'customers' => Customer::orderBy('name')->get(),
+            'mainBranch' => $mainBranch,
+            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($saleFormProducts->pluck('product_id')),
+            'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
         ]);
     }
 
@@ -156,6 +207,15 @@ class SaleController extends Controller
                 }
 
                 $paidMinor = $this->toScaledInteger($data['amount_paid'] ?? '0', 2);
+                if ($this->bigCompare($paidMinor, $totalMinor) > 0) {
+                    throw ValidationException::withMessages(['amount_paid' => 'مبلغ پرداخت‌شده نمی‌تواند از مجموع فروش بیشتر باشد.']);
+                }
+                if ($paidMinor !== '0' && empty($data['payment_account_id'])) {
+                    throw ValidationException::withMessages(['payment_account_id' => 'برای مبلغ پرداخت‌شده، حساب نقد یا بانک مقصد را انتخاب کنید.']);
+                }
+                if ($paidMinor !== '0' && ! app(AccountPosting::class)->validMainPaymentAccount($data['payment_account_id'])) {
+                    throw ValidationException::withMessages(['payment_account_id' => 'حساب فعال نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
+                }
                 $profitMinor = $this->signedDifference($totalMinor, $costMinor);
 
                 if ($data['sale_type'] === 'CUSTOMER') {
@@ -523,7 +583,7 @@ class SaleController extends Controller
             'new_customer.phone' => ['nullable', 'string', 'max:50'],
             'new_customer.email' => ['nullable', 'email', 'max:255'],
             'new_customer.address' => ['nullable', 'string', 'max:255'],
-            'payment_account_id' => ['nullable', 'integer', Rule::exists('accounts', 'account_id')],
+            'payment_account_id' => [Rule::requiredIf((float) $request->input('amount_paid', 0) > 0), 'nullable', 'integer', Rule::exists('accounts', 'account_id')],
             'currency' => ['required', Rule::in(['USD', 'AFN'])],
             'exchange_rate' => [$request->input('currency') === 'AFN' ? 'required' : 'nullable', 'numeric', 'regex:/^(?:0|[1-9]\d{0,11})(?:\.\d{1,6})?$/', 'gt:0'],
             'sale_date' => ['required', 'date'],
@@ -540,6 +600,7 @@ class SaleController extends Controller
             'items.min' => 'حداقل یک محصول به فروش اضافه کنید.',
             'items.*.quantity.gt' => 'تعداد هر محصول باید بیشتر از صفر باشد.',
             'items.*.unit_price.gte' => 'قیمت واحد نمی‌تواند منفی باشد.',
+            'payment_account_id.required' => 'برای مبلغ پرداخت‌شده، حساب نقد یا بانک مقصد را انتخاب کنید.',
         ]);
 
         $data['sale_type'] = 'CUSTOMER';
