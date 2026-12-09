@@ -13,12 +13,7 @@
 </style>
 <main class="content" id="main-content">
   <div class="page-intro"><div><h2>مدیریت حساب‌ها</h2><p>حساب‌های فروشگاه اصلی و شعبه‌ها با مانده‌های جداگانهٔ USD و AFN.</p></div><div class="d-flex flex-wrap gap-2"><a class="btn btn-soft" href="{{ route('accounts.transactions') }}"><i class="bi bi-clock-history"></i> تراکنش‌ها</a><button class="btn btn-gradient" data-bs-toggle="modal" data-bs-target="#accountModal" data-account-create><i class="bi bi-plus-lg"></i> افزودن حساب</button></div></div>
-  @if(session('success') || session('error') || $errors->any())<div class="toast-container account-toast"><div id="accountToast" class="toast baz-toast {{ session('error') || $errors->any() ? 'toast-danger' : 'toast-success' }}" role="status" aria-live="polite" data-bs-delay="6500"><div class="toast-body"><span class="toast-ico"><i class="bi {{ session('error') || $errors->any() ? 'bi-exclamation-lg' : 'bi-check-lg' }}"></i></span><div class="flex-grow-1">@if($errors->any())<strong>خطا</strong><p>{{ $errors->first() }}</p>@else<p>{{ session('success') ?? session('error') }}</p>@endif</div><button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="بستن"></button></div></div></div>@endif
-  <section class="panel mb-3"><div class="panel-head"><h3>جستجو و پالایش</h3></div><form class="row g-2 p-3" method="GET" action="{{ route('accounts.index') }}">
-    <div class="col-12 col-md"><input class="form-control" type="search" name="search" value="{{ $filters['search'] ?? '' }}" placeholder="نام یا کد حساب"></div>
-    <div class="col-6 col-md"><select class="form-select" name="status"><option value="">همهٔ وضعیت‌ها</option>@foreach(['active','inactive'] as $status)<option value="{{ $status }}" @selected(($filters['status'] ?? '')===$status)>{{ $status === 'active' ? 'فعال' : 'غیرفعال' }}</option>@endforeach</select></div>
-    <div class="col-6 col-md-auto"><button class="btn btn-soft">جستجو</button></div>
-  </form></section>
+  
   @php($mainAccounts = $accounts->whereNull('branch_id'))
   <section class="panel mb-3"><div class="panel-head"><div><h3>حساب‌های فروشگاه اصلی</h3><p>حساب‌های مشترک فروشگاه اصلی</p></div></div><div class="p-3 pt-0"><div class="row g-3">
     @forelse($mainAccounts as $account)

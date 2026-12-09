@@ -48,7 +48,7 @@ class AccountPosting
             $this->post($receivable, 'out', 'adjustment', $applied, $sale->currency, 'sale_payment_receivable', $sale->sale_id, $date, 'کاهش قرض فروش #'.$sale->sale_id);
         }
 
-        if ($sale->sale_type === 'BRANCH') {
+        if ($sale->sale_type === 'BRANCH' && $branchExpenseAccountId !== null) {
             $branchExpense = Account::query()->where('account_id', $branchExpenseAccountId)
                 ->where('branch_id', $sale->buyer_branch_id)->where('account_type', 'expense')
                 ->where('status', 'active')->first();

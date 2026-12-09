@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\backend;
 
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
 use App\Models\Product;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
@@ -14,7 +15,10 @@ use Intervention\Image\Laravel\Facades\Image;
 class ProductController extends Controller
 {
     public function AllProduct(){
-        $products = Product::orderByDesc('created_at')->get();
+        $mainBranchId = Branch::where('is_main', true)->value('branch_id');
+        $products = Product::query()
+            ->withSum(['stocks as main_branch_stock' => fn ($query) => $query->where('branch_id', $mainBranchId)], 'quantity')
+            ->orderByDesc('created_at')->get();
         return view('user.backend.product.index', [
             'products' => $products,
             'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),

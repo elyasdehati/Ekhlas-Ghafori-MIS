@@ -5,6 +5,7 @@ namespace App\Http\Controllers\backend;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\SaleController;
 use App\Models\Due;
+use App\Models\Purchase;
 use App\Models\Sale;
 use App\Services\AccountPosting;
 use Illuminate\Http\Request;
@@ -36,6 +37,14 @@ class DueController extends Controller
             ->orderByDesc('sale_date')->orderByDesc('sale_id')
             ->paginate(10, ['*'], 'branch_dues_page')->withQueryString();
 
+        $purchaseDues = Purchase::query()->where('status', '!=', 'cancelled')
+            ->whereRaw('CAST(total_cost AS DECIMAL(18,2)) > CAST(amount_paid AS DECIMAL(18,2))')
+            ->with('supplier')->when($search !== '', fn ($query) => $query->where(fn ($q) => $q
+                ->where('purchase_id', 'like', "%{$search}%")
+                ->orWhereHas('supplier', fn ($supplier) => $supplier->where('name', 'like', "%{$search}%"))))
+            ->orderByDesc('date')->orderByDesc('purchase_id')
+            ->paginate(10, ['*'], 'purchase_dues_page')->withQueryString();
+
         $saleController = app(SaleController::class);
         $productDues->getCollection()->each(fn (Sale $sale) => $saleController->decorateSaleFinancials($sale));
         $branchDues->getCollection()->each(fn (Sale $sale) => $saleController->decorateSaleFinancials($sale));
@@ -51,15 +60,18 @@ class DueController extends Controller
         return view('user.backend.due.index', [
             'productDues' => $productDues,
             'branchDues' => $branchDues,
+            'purchaseDues' => $purchaseDues,
             'otherDues' => $otherDues,
             'search' => $search,
             'productDueCount' => Sale::where('sale_type', 'CUSTOMER')->whereRaw(Sale::calculatedDueSql().' > 0')->count(),
             'branchDueCount' => Sale::where('sale_type', 'BRANCH')->whereRaw(Sale::calculatedDueSql().' > 0')->count(),
+            'purchaseDueCount' => Purchase::where('status', '!=', 'cancelled')->whereRaw('CAST(total_cost AS DECIMAL(18,2)) > CAST(amount_paid AS DECIMAL(18,2))')->count(),
             'otherDueCount' => Due::where('due_type', 'OTHER')->where('due_amount', '>', 0)->count(),
             'productDueUsd' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'USD')->sum(DB::raw(Sale::calculatedDueSql())),
             'productDueAfn' => Sale::where('sale_type', 'CUSTOMER')->where('currency', 'AFN')->sum(DB::raw(Sale::calculatedDueSql())),
             'branchDueUsd' => Sale::where('sale_type', 'BRANCH')->where('currency', 'USD')->sum(DB::raw(Sale::calculatedDueSql())),
             'branchDueAfn' => Sale::where('sale_type', 'BRANCH')->where('currency', 'AFN')->sum(DB::raw(Sale::calculatedDueSql())),
+            'purchaseDueUsd' => Purchase::where('status', '!=', 'cancelled')->whereRaw('CAST(total_cost AS DECIMAL(18,2)) > CAST(amount_paid AS DECIMAL(18,2))')->sum(DB::raw('CAST(total_cost AS DECIMAL(18,2)) - CAST(amount_paid AS DECIMAL(18,2))')),
             'otherDueUsd' => Due::where('due_type', 'OTHER')->where('currency', 'USD')->sum('due_amount'),
             'otherDueAfn' => Due::where('due_type', 'OTHER')->where('currency', 'AFN')->sum('due_amount'),
         ]);
