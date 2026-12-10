@@ -27,7 +27,7 @@
   <div class="row g-3 mb-3 anim">
     <div class="col-12 col-md-6 col-xl-3"><div class="summary-card"><span class="summary-icon"><i class="bi bi-cart-dash"></i></span><div><div class="summary-label">قرض فروش محصولات · {{ $productDueCount }}</div><div class="fw-bold">{{ number_format((float)$productDueUsd,2) }} $ · {{ number_format((float)$productDueAfn,2) }} ؋</div></div></div></div>
     <div class="col-12 col-md-6 col-xl-3"><div class="summary-card"><span class="summary-icon"><i class="bi bi-shop"></i></span><div><div class="summary-label">قرض شعبه‌ها · {{ $branchDueCount }}</div><div class="fw-bold">{{ number_format((float)$branchDueUsd,2) }} $ · {{ number_format((float)$branchDueAfn,2) }} ؋</div></div></div></div>
-    <div class="col-12 col-md-6 col-xl-3"><div class="summary-card"><span class="summary-icon"><i class="bi bi-truck"></i></span><div><div class="summary-label">قرض خریدها · {{ $purchaseDueCount }}</div><div class="fw-bold">{{ number_format((float)$purchaseDueUsd,2) }} $</div></div></div></div>
+    <div class="col-12 col-md-6 col-xl-3"><div class="summary-card"><span class="summary-icon"><i class="bi bi-truck"></i></span><div><div class="summary-label">قرض خریدها · {{ $purchaseDueCount }}</div><div class="fw-bold">{{ number_format((float)$purchaseDueUsd,2) }} $ · {{ number_format((float)$purchaseDueAfn,2) }} ؋</div></div></div></div>
     <div class="col-12 col-md-6 col-xl-3"><div class="summary-card"><span class="summary-icon"><i class="bi bi-wallet2"></i></span><div><div class="summary-label">قرض‌های متفرقه · {{ $otherDueCount }}</div><div class="fw-bold">{{ number_format((float)$otherDueUsd,2) }} $ · {{ number_format((float)$otherDueAfn,2) }} ؋</div></div></div></div>
   </div>
   <section class="panel anim mb-3"><div class="panel-head flex-wrap gap-3"><div><h3>قرض از فروش محصولات به مشتریان</h3><p>از فروش‌های ثبت‌شده به مشتری‌ها · {{ $productDues->total() }} قرض باز</p></div><form class="filter-form d-flex gap-2" method="GET" action="{{ route('all.dues') }}"><input type="hidden" name="per_page" value="{{ $perPage }}"><input type="hidden" name="period" value="{{ $period['period'] ?? '' }}"><input type="hidden" name="from_date" value="{{ $period['from_date'] ?? '' }}"><input type="hidden" name="to_date" value="{{ $period['to_date'] ?? '' }}"><input class="form-control" type="search" name="search" value="{{ $search }}" placeholder="جستجوی شماره فروش یا مشتری"><button class="btn btn-soft" type="submit"><i class="bi bi-search"></i></button>@if($search)<a href="{{ route('all.dues', array_filter(['period'=>$period['period'] ?? null,'from_date'=>$period['from_date'] ?? null,'to_date'=>$period['to_date'] ?? null,'per_page'=>$perPage])) }}" class="btn btn-soft">پاک‌کردن</a>@endif</form></div>
@@ -57,15 +57,15 @@
           <td>#{{ $purchase->purchase_id }}</td>
           <td>{{ $purchase->supplier?->name ?? 'تأمین‌کننده حذف‌شده' }}</td>
           <td>{{ $purchase->date?->format('Y/m/d') }}</td>
-          <td  dir="ltr">{{ number_format((float) $purchase->total_cost, 2) }} USD</td>
-          <td  dir="ltr">{{ number_format((float) $purchase->amount_paid, 2) }} USD</td>
-          <td class="text-danger fw-semibold" dir="ltr">{{ number_format(max(0, (float) $purchase->total_cost - (float) $purchase->amount_paid), 2) }} USD</td>
+          <td dir="ltr">{{ number_format((float) $purchase->total_cost, 2) }} {{ $purchase->currency ?? 'USD' }}</td>
+          <td dir="ltr">{{ number_format((float) $purchase->amount_paid, 2) }} {{ $purchase->currency ?? 'USD' }}</td>
+          <td class="text-danger fw-semibold" dir="ltr">{{ number_format(max(0, (float) $purchase->total_cost - (float) $purchase->amount_paid), 2) }} {{ $purchase->currency ?? 'USD' }}</td>
           <td><a class="btn btn-sm btn-soft" href="{{ route('purchases.show', $purchase->purchase_id) }}">جزئیات / پرداخت</a></td>
         </tr>
       @empty
         <tr><td colspan="7" class="text-center py-4">پرداختنی باز از خریدها وجود ندارد.</td></tr>
       @endforelse
-    </tbody><tfoot><tr class="fw-bold"><td colspan="3">مجموع ({{ number_format((int)($purchaseDueTotals->records_count ?? 0)) }} خرید)</td><td dir="ltr">{{ number_format((float)($purchaseDueTotals->total_amount ?? 0),2) }} USD</td><td dir="ltr">{{ number_format((float)($purchaseDueTotals->amount_paid ?? 0),2) }} USD</td><td dir="ltr">{{ number_format((float)($purchaseDueTotals->due_amount ?? 0),2) }} USD</td><td>—</td></tr></tfoot></table></div><x-table-pagination :paginator="$purchaseDues" />
+    </tbody><tfoot><tr class="fw-bold"><td colspan="3">مجموع ({{ number_format((int)$purchaseDueTotals->sum('records_count')) }} خرید)</td><td>@foreach(['USD'=>'$','AFN'=>'؋'] as $code=>$symbol)<div dir="ltr">{{ number_format((float)($purchaseDueTotals->get($code)?->total_amount ?? 0),2) }} {{ $symbol }}</div>@endforeach</td><td>@foreach(['USD'=>'$','AFN'=>'؋'] as $code=>$symbol)<div dir="ltr">{{ number_format((float)($purchaseDueTotals->get($code)?->amount_paid ?? 0),2) }} {{ $symbol }}</div>@endforeach</td><td>@foreach(['USD'=>'$','AFN'=>'؋'] as $code=>$symbol)<div dir="ltr">{{ number_format((float)($purchaseDueTotals->get($code)?->due_amount ?? 0),2) }} {{ $symbol }}</div>@endforeach</td><td>—</td></tr></tfoot></table></div><x-table-pagination :paginator="$purchaseDues" />
   </section>
 
   <section class="panel anim mb-3"><div class="panel-head"><div><h3>قرض شعبه‌ها</h3><p>از فروش‌های شعبه‌ای ثبت‌شده در انتقال موجودی · {{ $branchDues->total() }} قرض باز</p></div></div><x-table-toolbar :paginator="$branchDues" :per-page="$perPage" page-name="branch_dues_page" />

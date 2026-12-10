@@ -15,6 +15,8 @@ return new class extends Migration
             $table->id('purchase_id');
             $table->foreignId('supplier_id')->constrained('suppliers', 'supplier_id')->restrictOnDelete();
             $table->date('date');
+            $table->enum('currency', ['USD', 'AFN'])->default('USD');
+            $table->decimal('exchange_rate', 18, 6)->default(1);
             $table->decimal('amount_usd', 18, 2)->default(0);
             $table->decimal('shipping_cost', 18, 2)->default(0);
             $table->decimal('other_costs', 18, 2)->default(0);

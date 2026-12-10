@@ -31,7 +31,7 @@ class Product extends Model
         }
 
         return PurchaseItem::query()
-            ->selectRaw('product_id, CAST(SUM(quantity * unit_cost) / NULLIF(SUM(quantity), 0) AS DECIMAL(18, 4)) AS purchase_unit_cost_usd')
+            ->selectRaw('product_id, CAST(SUM(quantity * unit_cost_usd) / NULLIF(SUM(quantity), 0) AS DECIMAL(18, 4)) AS purchase_unit_cost_usd')
             ->whereIn('product_id', $ids)
             ->whereHas('purchase', fn ($query) => $query->where('status', 'received'))
             ->groupBy('product_id')

@@ -64,8 +64,8 @@ class DueController extends Controller
         $productDueTotals = $this->saleDueTotals($productDues);
         $branchDueTotals = $this->saleDueTotals($branchDues);
         $purchaseDueTotals = (clone $purchaseDues)->reorder()->selectRaw(
-            'COUNT(*) AS records_count, COALESCE(SUM(total_cost), 0) AS total_amount, COALESCE(SUM(amount_paid), 0) AS amount_paid, COALESCE(SUM(CAST(total_cost AS DECIMAL(18,2)) - CAST(amount_paid AS DECIMAL(18,2))), 0) AS due_amount'
-        )->first();
+            'currency, COUNT(*) AS records_count, COALESCE(SUM(total_cost), 0) AS total_amount, COALESCE(SUM(amount_paid), 0) AS amount_paid, COALESCE(SUM(CAST(total_cost AS DECIMAL(18,2)) - CAST(amount_paid AS DECIMAL(18,2))), 0) AS due_amount'
+        )->groupBy('currency')->get()->keyBy('currency');
         $otherDueTotals = (clone $otherDues)->reorder()->selectRaw(
             'currency, COUNT(*) AS records_count, COALESCE(SUM(amount), 0) AS total_amount, COALESCE(SUM(amount_paid), 0) AS amount_paid, COALESCE(SUM(due_amount), 0) AS due_amount'
         )->groupBy('currency')->get()->keyBy('currency');
@@ -93,13 +93,14 @@ class DueController extends Controller
             'otherDueTotals' => $otherDueTotals,
             'productDueCount' => (int) $productDueTotals->sum('records_count'),
             'branchDueCount' => (int) $branchDueTotals->sum('records_count'),
-            'purchaseDueCount' => (int) ($purchaseDueTotals->records_count ?? 0),
+            'purchaseDueCount' => (int) $purchaseDueTotals->sum('records_count'),
             'otherDueCount' => (int) $otherDueTotals->sum('records_count'),
             'productDueUsd' => $productDueTotals->get('USD')?->due_amount ?? 0,
             'productDueAfn' => $productDueTotals->get('AFN')?->due_amount ?? 0,
             'branchDueUsd' => $branchDueTotals->get('USD')?->due_amount ?? 0,
             'branchDueAfn' => $branchDueTotals->get('AFN')?->due_amount ?? 0,
-            'purchaseDueUsd' => $purchaseDueTotals->due_amount ?? 0,
+            'purchaseDueUsd' => $purchaseDueTotals->get('USD')?->due_amount ?? 0,
+            'purchaseDueAfn' => $purchaseDueTotals->get('AFN')?->due_amount ?? 0,
             'otherDueUsd' => $otherDueTotals->get('USD')?->due_amount ?? 0,
             'otherDueAfn' => $otherDueTotals->get('AFN')?->due_amount ?? 0,
             'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),

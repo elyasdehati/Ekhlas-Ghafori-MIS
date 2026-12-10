@@ -14,6 +14,7 @@ class Purchase extends Model
 
     protected $casts = [
         'date' => 'date',
+        'exchange_rate' => 'decimal:6',
         'amount_usd' => 'decimal:2',
         'shipping_cost' => 'decimal:2',
         'other_costs' => 'decimal:2',

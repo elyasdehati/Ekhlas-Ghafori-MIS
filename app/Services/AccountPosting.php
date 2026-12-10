@@ -86,7 +86,8 @@ class AccountPosting
     public function recordPurchase(Purchase $purchase, ?int $paymentAccountId): void
     {
         $payables = $this->controlAccount('payables');
-        $this->post($payables, 'in', 'expense', (string) $purchase->total_cost, 'USD', 'purchase_payable', $purchase->purchase_id, $purchase->date, 'بدهی خرید #'.$purchase->purchase_id);
+        $currency = $purchase->currency ?: 'USD';
+        $this->post($payables, 'in', 'expense', (string) $purchase->total_cost, $currency, 'purchase_payable', $purchase->purchase_id, $purchase->date, 'بدهی خرید #'.$purchase->purchase_id);
         $paid = (string) $purchase->amount_paid;
         if ($paid !== '0.00') $this->payPurchase($purchase, $paymentAccountId, $paid, $purchase->date);
         $purchase->financially_posted = true;
@@ -97,19 +98,20 @@ class AccountPosting
     {
         $cash = $this->paymentAccount($paymentAccountId);
         $payables = $this->controlAccount('payables');
-        $this->assertFunds($cash, 'USD', $amount);
-        $this->post($cash, 'out', 'adjustment', $amount, 'USD', 'purchase_payment_cash', $purchase->purchase_id, $date, 'پرداخت خرید #'.$purchase->purchase_id);
-        $this->post($payables, 'out', 'adjustment', $amount, 'USD', 'purchase_payment_payable', $purchase->purchase_id, $date, 'پرداخت بدهی خرید #'.$purchase->purchase_id);
+        $currency = $purchase->currency ?: 'USD';
+        $this->assertFunds($cash, $currency, $amount);
+        $this->post($cash, 'out', 'adjustment', $amount, $currency, 'purchase_payment_cash', $purchase->purchase_id, $date, 'پرداخت خرید #'.$purchase->purchase_id);
+        $this->post($payables, 'out', 'adjustment', $amount, $currency, 'purchase_payment_payable', $purchase->purchase_id, $date, 'پرداخت بدهی خرید #'.$purchase->purchase_id);
     }
 
     public function adjustPurchasePayable(Purchase $purchase, string $oldTotal, string $newTotal, string $date): void
     {
-        $this->adjustControlBalance('payables', $oldTotal, $newTotal, 'USD', 'purchase_edit_adjustment', $purchase->purchase_id, $date, 'تعدیل خرید #'.$purchase->purchase_id);
+        $this->adjustControlBalance('payables', $oldTotal, $newTotal, $purchase->currency ?: 'USD', 'purchase_edit_adjustment', $purchase->purchase_id, $date, 'تعدیل خرید #'.$purchase->purchase_id);
     }
 
     public function reversePurchasePayable(Purchase $purchase, ?string $amount = null): void
     {
-        $this->post($this->controlAccount('payables'), 'out', 'adjustment', $amount ?? (string) $purchase->total_cost, 'USD', 'purchase_reversal', $purchase->purchase_id, now(), 'برگشت بدهی خرید #'.$purchase->purchase_id);
+        $this->post($this->controlAccount('payables'), 'out', 'adjustment', $amount ?? (string) $purchase->total_cost, $purchase->currency ?: 'USD', 'purchase_reversal', $purchase->purchase_id, now(), 'برگشت بدهی خرید #'.$purchase->purchase_id);
     }
 
     public function recordDue(Due $due, ?int $paymentAccountId): void

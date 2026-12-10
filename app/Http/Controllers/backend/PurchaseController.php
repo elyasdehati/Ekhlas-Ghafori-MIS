@@ -61,6 +61,8 @@ class PurchaseController extends Controller
                 'supplier_id' => $data['supplier_id'],
                 'warehouse_id' => $data['warehouse_id'],
                 'date' => $data['date'],
+                'currency' => $data['currency'],
+                'exchange_rate' => $data['exchange_rate'],
                 'amount_usd' => $totals['amount_usd'],
                 'shipping_cost' => $data['shipping_cost'] ?? '0',
                 'other_costs' => $data['other_costs'] ?? '0',
@@ -151,6 +153,9 @@ class PurchaseController extends Controller
             $previousStatus = $purchase->status;
             $nextStatus = $data['status'];
             $oldTotal = (string) $purchase->total_cost;
+            if ($purchase->financially_posted && $data['currency'] !== ($purchase->currency ?: 'USD')) {
+                throw ValidationException::withMessages(['currency' => 'ارز خرید پس از ثبت مالی قابل تغییر نیست.']);
+            }
             $newTotals = $this->calculateTotals($data);
             $paid = $this->toScaledInteger($purchase->amount_paid, 2);
             if ($this->bigCompare($paid, $this->toScaledInteger($newTotals['total_cost'], 2)) > 0) {
@@ -183,6 +188,8 @@ class PurchaseController extends Controller
                 'supplier_id' => $data['supplier_id'],
                 'warehouse_id' => $data['warehouse_id'] ?? null,
                 'date' => $data['date'],
+                'currency' => $data['currency'],
+                'exchange_rate' => $data['exchange_rate'],
                 'amount_usd' => $totals['amount_usd'],
                 'shipping_cost' => $data['shipping_cost'] ?? '0',
                 'other_costs' => $data['other_costs'] ?? '0',
@@ -275,6 +282,8 @@ class PurchaseController extends Controller
             'supplier_id' => ['required', 'integer', Rule::exists('suppliers', 'supplier_id')],
             'warehouse_id' => $warehouseRules,
             'date' => ['required', 'date'],
+            'currency' => ['required', Rule::in(['USD', 'AFN'])],
+            'exchange_rate' => [($request->input('currency') === 'AFN' ? 'required' : 'nullable'), 'numeric', 'regex:/^(?:0|[1-9]\d{0,11})(?:\.\d{1,6})?$/', 'gt:0'],
             'shipping_cost' => ['nullable', 'numeric', 'regex:/^\d{1,16}(?:\.\d{1,2})?$/'],
             'other_costs' => ['nullable', 'numeric', 'regex:/^\d{1,16}(?:\.\d{1,2})?$/'],
             'amount_paid' => ['nullable', 'numeric', 'regex:/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/', 'gte:0'],
@@ -300,6 +309,7 @@ class PurchaseController extends Controller
             }
         }
         $data['amount_paid'] = $data['amount_paid'] ?? '0.00';
+        $data['exchange_rate'] = $data['currency'] === 'USD' ? '1.000000' : $data['exchange_rate'];
         if ($data['status'] === 'cancelled' && $this->toScaledInteger($data['amount_paid'], 2) !== '0') {
             throw ValidationException::withMessages(['amount_paid' => 'برای خرید لغوشده پرداخت ثبت نمی‌شود.']);
         }
@@ -340,6 +350,7 @@ class PurchaseController extends Controller
                 'product_id' => $item['product_id'],
                 'quantity' => $item['quantity'],
                 'unit_cost' => $item['unit_cost'],
+                'unit_cost_usd' => $this->convertToUsd($item['unit_cost'], 4, $purchase->currency ?: 'USD', (string) ($purchase->exchange_rate ?: '1')),
             ]);
         }
     }
@@ -355,10 +366,35 @@ class PurchaseController extends Controller
         if (strlen($grandMinor) > 18) {
             throw ValidationException::withMessages(['items' => 'مبلغ نهایی از حداکثر ظرفیت قابل ذخیره بیشتر است.']);
         }
+        $exchangeRate = $data['currency'] === 'USD' ? '1000000' : $this->toScaledInteger($data['exchange_rate'], 6);
+        $grandUsdMinor = $data['currency'] === 'USD'
+            ? $grandMinor
+            : $this->divideRounded($this->bigMultiply($grandMinor, '1000000'), $exchangeRate);
+        if (strlen($grandUsdMinor) > 18) {
+            throw ValidationException::withMessages(['exchange_rate' => 'مبلغ تبدیل‌شده از ظرفیت قابل ذخیره بیشتر است.']);
+        }
         return [
-            'amount_usd' => $this->formatMinor($grandMinor),
+            'amount_usd' => $this->formatMinor($grandUsdMinor),
             'total_cost' => $this->formatMinor($grandMinor),
         ];
+    }
+
+    private function convertToUsd(string $amount, int $scale, string $currency, string $rate): string
+    {
+        $scaled = $this->toScaledInteger($amount, $scale);
+        if ($currency === 'USD') return $this->formatScaled($scaled, $scale);
+        $rateScaled = $this->toScaledInteger($rate, 6);
+        $usdScaled = $this->divideRounded($this->bigMultiply($scaled, '1000000'), $rateScaled);
+        if (strlen($usdScaled) > 18) {
+            throw ValidationException::withMessages(['items' => 'قیمت تبدیل‌شدهٔ محصول از ظرفیت قابل ذخیره بیشتر است.']);
+        }
+        return $this->formatScaled($usdScaled, $scale);
+    }
+
+    private function formatScaled(string $value, int $scale): string
+    {
+        $value = str_pad($value, $scale + 1, '0', STR_PAD_LEFT);
+        return substr($value, 0, -$scale).'.'.substr($value, -$scale);
     }
 
     private function lineTotalMinor(string $quantity, string $unitCost): string

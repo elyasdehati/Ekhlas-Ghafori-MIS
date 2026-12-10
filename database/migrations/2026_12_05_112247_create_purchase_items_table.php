@@ -17,6 +17,7 @@ return new class extends Migration
             $table->foreignId('product_id')->constrained('products', 'product_id')->restrictOnDelete();
             $table->decimal('quantity', 18, 3);
             $table->decimal('unit_cost', 18, 4);
+            $table->decimal('unit_cost_usd', 18, 4)->default(0);
             $table->timestamps();
             $table->index('product_id');
         });

@@ -11,6 +11,7 @@ use App\Models\StockTransfer;
 use App\Models\Warehouse;
 use App\Support\TablePagination;
 use App\Support\DatePeriodFilter;
+use App\Services\ExchangeRateService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -100,6 +101,7 @@ class StockController extends Controller
             'perPage' => $perPage,
             'products' => $products,
             'purchaseUnitCostsUsd' => $purchaseUnitCostsUsd,
+            'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
             'warehouses' => Warehouse::orderBy('location')->get(),
             'branches' => Branch::orderBy('name')->get(),
             'paymentAccounts' => app(\App\Services\AccountPosting::class)->mainPaymentAccounts(),

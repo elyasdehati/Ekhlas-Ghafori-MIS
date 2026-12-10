@@ -14,6 +14,7 @@ class PurchaseItem extends Model
     protected $casts = [
         'quantity' => 'decimal:3',
         'unit_cost' => 'decimal:4',
+        'unit_cost_usd' => 'decimal:4',
     ];
 
     public function purchase(): BelongsTo
