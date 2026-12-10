@@ -80,7 +80,7 @@
             <h3 class="product-title">{{ $product->name }}</h3>
             <div class="product-rating"><i class="bi bi-upc"></i><span><bdi dir="ltr">{{ $product->barcode ?: 'ثبت نشده' }}</bdi></span></div>
             <div class="product-price-row">
-              <div class="product-price"><strong>{{ number_format((float) $product->sell_price, 2) }} {{ $product->sell_currency === 'USD' ? '$' : '؋' }}</strong></div>
+              <div class="product-price"><strong>{{ number_format((float) $product->sell_price, $product->sell_currency === 'USD' ? 2 : 0, '.', ',') }} {{ $product->sell_currency === 'USD' ? '$' : '؋' }}</strong></div>
               <span class="product-sold">آیدی: {{ $product->product_id }}</span>
             </div>
           </div>
@@ -90,7 +90,8 @@
               data-category="{{ $product->category }}" data-brand="{{ $product->brand }}"
               data-barcode="{{ $product->barcode }}" data-description="{{ $product->description }}"
               data-price="{{ $product->sell_price }}" data-currency="{{ $product->sell_currency }}"
-              data-purchase-cost="{{ $purchaseUnitCostsUsd[$product->product_id] ?? '' }}"
+              data-purchase-cost="{{ $purchaseUnitCosts[$product->product_id]['amount'] ?? '' }}"
+              data-purchase-currency="{{ $purchaseUnitCosts[$product->product_id]['currency'] ?? '' }}"
               data-main-stock="{{ $product->main_branch_stock ?? '0.000' }}"
               data-status="{{ $product->status }}"
               data-image="{{ $product->image ? asset('storage/'.$product->image) : '' }}"
@@ -123,7 +124,7 @@
               <dt class="col-5 mb-2">دسته‌بندی</dt><dd class="col-7" id="infoProductCategory"></dd>
               <dt class="col-5 mb-2">برند</dt><dd class="col-7" id="infoProductBrand"></dd>
               <dt class="col-5 mb-2">بارکد</dt><dd class="col-7"><code class="product-barcode" id="infoProductBarcode" dir="ltr"></code></dd>
-              <dt class="col-5 mb-2">قیمت واحد خرید (USD)</dt><dd class="col-7" id="infoProductPurchaseCost"></dd>
+              <dt class="col-5 mb-2">قیمت واحد خرید</dt><dd class="col-7" id="infoProductPurchaseCost"></dd>
               <dt class="col-5 mb-2">موجودی شعبهٔ اصلی</dt><dd class="col-1" id="infoProductMainStock" dir="ltr"></dd>
               <dt class="col-5 mb-2">قیمت فروش</dt><dd class="col-7" id="infoProductPrice"></dd>
               <dt class="col-5 mb-2">واحد پول</dt><dd class="col-7" id="infoProductCurrency"></dd>
@@ -221,8 +222,9 @@
         setText('infoProductBrand', selectedProduct.brand);
         setText('infoProductBarcode', selectedProduct.barcode || 'ثبت نشده');
         setText('infoProductDescription', selectedProduct.description);
-        setText('infoProductPrice', Number(selectedProduct.price || 0).toLocaleString('fa-IR') + ' ' + (selectedProduct.currency === 'USD' ? '$' : '؋'));
-        setText('infoProductPurchaseCost', selectedProduct.purchaseCost ? Number(selectedProduct.purchaseCost).toLocaleString('fa-IR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + ' $' : 'سابقهٔ خرید دریافت‌شده ندارد');
+        const saleCurrency = selectedProduct.currency === 'USD' ? 'USD' : 'AFN';
+        setText('infoProductPrice', Number(selectedProduct.price || 0).toLocaleString('en-US', { minimumFractionDigits: saleCurrency === 'USD' ? 2 : 0, maximumFractionDigits: saleCurrency === 'USD' ? 2 : 0 }) + ' ' + (saleCurrency === 'USD' ? '$' : '؋'));
+        setText('infoProductPurchaseCost', selectedProduct.purchaseCost ? Number(selectedProduct.purchaseCost).toLocaleString('fa-IR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + ' ' + (selectedProduct.purchaseCurrency === 'USD' ? '$' : '؋') : 'سابقهٔ خرید دریافت‌شده ندارد');
         setText('infoProductMainStock', Number(selectedProduct.mainStock || 0).toLocaleString('fa-IR', { minimumFractionDigits: 0, maximumFractionDigits: 3 }));
         setText('infoProductCurrency', selectedProduct.currency === 'USD' ? 'دلار' : 'افغانی');
         setText('infoProductStatus', selectedProduct.status === 'active' ? 'فعال' : 'غیرفعال');

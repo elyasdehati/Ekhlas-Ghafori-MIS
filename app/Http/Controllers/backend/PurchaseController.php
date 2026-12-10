@@ -179,10 +179,6 @@ class PurchaseController extends Controller
                 app(StockController::class)->reversePurchaseReceipt($purchase);
             }
 
-            if ($nextStatus === 'cancelled' && (float) $purchase->amount_paid > 0) {
-                throw ValidationException::withMessages(['status' => 'خریدی که برای آن پرداخت ثبت شده است، تا زمان ثبت برگشت وجه قابل لغو نیست.']);
-            }
-
             $totals = $newTotals;
             $purchase->update([
                 'supplier_id' => $data['supplier_id'],
@@ -227,18 +223,19 @@ class PurchaseController extends Controller
         try {
             DB::transaction(function () use ($purchaseId) {
                 $purchase = Purchase::where('purchase_id', $purchaseId)->lockForUpdate()->firstOrFail();
+                if ($purchase->status === 'received' && ! $purchase->stock_updated_at) {
+                    throw ValidationException::withMessages(['purchase' => 'برگشت موجودی این خرید قابل تأیید نیست؛ خرید حذف نشد.']);
+                }
                 if ($purchase->status === 'received') {
-                    throw ValidationException::withMessages(['purchase' => 'خرید دریافت‌شده قابل حذف نیست؛ ابتدا آن را لغو کنید تا موجودی به‌صورت امن برگشت داده شود.']);
+                    app(StockController::class)->reversePurchaseReceipt($purchase);
                 }
-                if ($this->toScaledInteger($purchase->amount_paid, 2) !== '0') {
-                    throw ValidationException::withMessages(['purchase' => 'خرید دارای پرداخت ثبت‌شده قابل حذف نیست.']);
-                }
-                if ($purchase->financially_posted) app(AccountPosting::class)->reversePurchasePayable($purchase);
+                app(AccountPosting::class)->reversePurchaseTransactions($purchase);
                 $purchase->items()->delete();
                 $purchase->delete();
             });
         } catch (ValidationException $exception) {
-            return back()->with('error', $exception->errors()['purchase'][0] ?? 'این خرید قابل حذف نیست.');
+            $firstError = collect($exception->errors())->flatten()->first();
+            return back()->with('error', $firstError ?? 'این خرید قابل حذف نیست.');
         } catch (QueryException $exception) {
             if ((string) $exception->getCode() === '23000') {
                 return back()->with('error', 'این خرید به اطلاعات دیگری وابسته است و حذف نشد.');

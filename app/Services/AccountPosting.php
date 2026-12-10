@@ -114,6 +114,66 @@ class AccountPosting
         $this->post($this->controlAccount('payables'), 'out', 'adjustment', $amount ?? (string) $purchase->total_cost, $purchase->currency ?: 'USD', 'purchase_reversal', $purchase->purchase_id, now(), 'برگشت بدهی خرید #'.$purchase->purchase_id);
     }
 
+    /** Reverse all account postings for a purchase, refunding each payment to its original account. */
+    public function reversePurchaseTransactions(Purchase $purchase): void
+    {
+        $transactions = AccountTransaction::query()
+            ->where('source_id', $purchase->purchase_id)
+            ->whereIn('source_type', [
+                'purchase_payable',
+                'purchase_payment_cash',
+                'purchase_payment_payable',
+                'purchase_reversal',
+                'purchase_edit_adjustment',
+            ])
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($transactions as $transaction) {
+            AccountTransaction::create([
+                'account_id' => $transaction->account_id,
+                'direction' => $transaction->direction === 'in' ? 'out' : 'in',
+                'category_type' => 'adjustment',
+                'amount' => $transaction->amount,
+                'currency' => $transaction->currency,
+                'transaction_date' => now(),
+                'description' => 'برگشت ثبت مالی خرید #'.$purchase->purchase_id,
+                'source_type' => 'purchase_delete_reversal',
+                'source_id' => $purchase->purchase_id,
+            ]);
+        }
+    }
+
+    /** Reverse every ledger posting attached to a branch sale, returning payments to their original accounts. */
+    public function reverseSaleTransactions(Sale $sale): void
+    {
+        $transactions = AccountTransaction::query()
+            ->where('source_id', $sale->sale_id)
+            ->whereIn('source_type', [
+                'sale_receivable',
+                'sale_payment_cash',
+                'sale_payment_receivable',
+                'branch_sale_expense',
+                'sale_edit_adjustment',
+            ])
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($transactions as $transaction) {
+            AccountTransaction::create([
+                'account_id' => $transaction->account_id,
+                'direction' => $transaction->direction === 'in' ? 'out' : 'in',
+                'category_type' => 'adjustment',
+                'amount' => $transaction->amount,
+                'currency' => $transaction->currency,
+                'transaction_date' => now(),
+                'description' => 'برگشت ثبت مالی فروش شعبه #'.$sale->sale_id,
+                'source_type' => 'branch_sale_reversal',
+                'source_id' => $sale->sale_id,
+            ]);
+        }
+    }
+
     public function recordDue(Due $due, ?int $paymentAccountId): void
     {
         $cash = $this->paymentAccount($paymentAccountId);

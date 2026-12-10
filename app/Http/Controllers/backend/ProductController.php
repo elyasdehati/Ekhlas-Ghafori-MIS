@@ -21,7 +21,7 @@ class ProductController extends Controller
             ->orderByDesc('created_at')->get();
         return view('user.backend.product.index', [
             'products' => $products,
-            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
+            'purchaseUnitCosts' => Product::purchaseUnitCostsInLatestCurrency($products->pluck('product_id')),
             'categories' => Product::query()->whereNotNull('category')->where('category', '!=', '')->distinct()->orderBy('category')->pluck('category'),
         ]);
     }

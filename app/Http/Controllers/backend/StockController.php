@@ -271,13 +271,19 @@ class StockController extends Controller
 
     public function CancelTransfer(int $transferId)
     {
-        DB::transaction(function () use ($transferId) {
+        $wasBranchSale = DB::transaction(function () use ($transferId) {
             $transfer = StockTransfer::where('transfer_id', $transferId)->lockForUpdate()->firstOrFail();
-            if ($transfer->sale()->exists()) {
-                throw ValidationException::withMessages(['transfer' => 'انتقال دارای فروش را نمی‌توان لغو کرد؛ ابتدا فروش مرتبط را بررسی کنید.']);
-            }
             if ($transfer->status !== 'completed') {
                 throw ValidationException::withMessages(['transfer' => 'این انتقال قبلاً لغو شده است.']);
+            }
+
+            $sale = $transfer->sale()->lockForUpdate()->first();
+            if ($sale) {
+                if ($sale->sale_type !== 'BRANCH' || (int) $sale->stock_transfer_id !== (int) $transfer->transfer_id) {
+                    throw ValidationException::withMessages(['transfer' => 'فروش مرتبط با این انتقال قابل برگشت خودکار نیست.']);
+                }
+                app(\App\Services\AccountPosting::class)->reverseSaleTransactions($sale);
+                $sale->delete();
             }
 
             $this->lockProducts([(int) $transfer->product_id]);
@@ -297,9 +303,13 @@ class StockController extends Controller
             $destination->save();
             $transfer->status = 'cancelled';
             $transfer->save();
+
+            return (bool) $sale;
         });
 
-        return redirect()->route('all.stocks')->with('success', 'انتقال لغو و موجودی آن به‌صورت امن بازگردانده شد.');
+        return redirect()->route('all.stocks')->with('success', $wasBranchSale
+            ? 'فروش شعبه لغو شد، پرداخت‌ها به حساب‌های اصلی برگشت و موجودی به مبدأ بازگردانده شد.'
+            : 'انتقال لغو و موجودی آن به‌صورت امن بازگردانده شد.');
     }
 
     public function DeleteCancelledTransfer(int $transferId)
@@ -381,7 +391,13 @@ class StockController extends Controller
             'note' => ['nullable', 'string'],
             'currency' => ['required_if:transfer_action,branch_sale', Rule::in(['USD', 'AFN'])],
             'exchange_rate' => [$request->input('transfer_action') === 'branch_sale' && $request->input('currency') === 'AFN' ? 'required' : 'nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,11})(?:\\.\\d{1,6})?$/', 'gt:0'],
-            'unit_price' => ['required_if:transfer_action,branch_sale', 'nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,13})(?:\\.\\d{1,4})?$/', 'gte:0'],
+            'unit_price' => [
+                'required_if:transfer_action,branch_sale', 'nullable', 'numeric',
+                $request->input('transfer_action') === 'branch_sale' && $request->input('currency') === 'AFN'
+                    ? 'regex:/^(?:0|[1-9]\\d{0,13})$/'
+                    : 'regex:/^(?:0|[1-9]\\d{0,13})(?:\\.\\d{1,4})?$/',
+                'gte:0',
+            ],
             'amount_paid' => ['nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,15})(?:\\.\\d{1,2})?$/', 'gte:0'],
             'payment_account_id' => ['nullable', 'integer', Rule::exists('accounts', 'account_id')],
         ], [

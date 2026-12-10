@@ -76,7 +76,7 @@ class SaleController extends Controller
             ->join('sales as s', 's.sale_id', '=', 'si.sale_id')
             ->join('products as p', 'p.product_id', '=', 'si.product_id')
             ->where('s.sale_type', 'CUSTOMER'), 's.sale_date')
-            ->selectRaw("p.product_id, p.name, s.currency, SUM(si.quantity) AS quantity, SUM(ROUND(si.quantity * si.unit_price, 2)) AS sales_total, SUM(CASE WHEN s.currency = 'AFN' THEN ROUND(ROUND(si.quantity * si.unit_cost_usd, 2) * s.exchange_rate, 2) ELSE ROUND(si.quantity * si.unit_cost_usd, 2) END) AS purchase_total")
+            ->selectRaw("p.product_id, p.name, s.currency, SUM(si.quantity) AS quantity, SUM(ROUND(si.quantity * si.unit_price, 2)) AS sales_total, SUM(si.cost_amount) AS purchase_total")
             ->groupBy('p.product_id', 'p.name', 's.currency')->orderBy('p.name')->get();
         $receivedByCustomer = $applyPeriod(DB::table('sales as s')->join('customers as c', 'c.customer_id', '=', 's.customer_id')
             ->where('s.sale_type', 'CUSTOMER'), 's.sale_date')
@@ -187,10 +187,8 @@ class SaleController extends Controller
                     $unitPriceScaled = $this->toScaledInteger($item['unit_price'], 4);
                     $lineTotal = $this->lineAmountMinor($quantityScaled, $unitPriceScaled);
                     $unitCostUsd = $this->weightedPurchaseCost($productId);
-                    $lineCostUsd = $this->lineAmountMinor($quantityScaled, $unitCostUsd);
-                    $lineCost = $data['currency'] === 'USD'
-                        ? $lineCostUsd
-                        : $this->divideRounded($this->bigMultiply($lineCostUsd, $exchangeRate), '1000000');
+                    $unitCostInSaleCurrency = $this->weightedPurchaseCostInCurrency($productId, $data['currency'], $exchangeRate);
+                    $lineCost = $this->lineAmountMinor($quantityScaled, $unitCostInSaleCurrency);
                     $totalMinor = $this->bigAdd($totalMinor, $lineTotal);
                     $costMinor = $this->bigAdd($costMinor, $lineCost);
                     $itemsToCreate[] = [
@@ -283,14 +281,8 @@ class SaleController extends Controller
         $perPage = TablePagination::perPage($request);
         $sale = Sale::with(['customer', 'sellerBranch', 'sellerWarehouse', 'buyerBranch'])
             ->findOrFail($saleId);
-        $exchangeRate = $sale->currency === 'USD' ? '1' : (string) $sale->exchange_rate;
-        $costExpression = $sale->currency === 'USD'
-            ? 'ROUND(quantity * unit_cost_usd, 2)'
-            : 'ROUND(ROUND(quantity * unit_cost_usd, 2) * ?, 2)';
-        $bindings = $sale->currency === 'USD' ? [] : [$exchangeRate];
         $totals = $sale->items()->selectRaw(
-            'COALESCE(SUM(ROUND(quantity * unit_price, 2)), 0) AS revenue_total, COALESCE(SUM('.$costExpression.'), 0) AS cost_total',
-            $bindings
+            'COALESCE(SUM(ROUND(quantity * unit_price, 2)), 0) AS revenue_total, COALESCE(SUM(cost_amount), 0) AS cost_total'
         )->first();
         $revenue = $this->toScaledInteger((string) $totals->revenue_total, 2);
         $cost = $this->toScaledInteger((string) $totals->cost_total, 2);
@@ -304,11 +296,10 @@ class SaleController extends Controller
         foreach ($items as $item) {
             $quantity = $this->toScaledInteger((string) $item->quantity, 3);
             $lineRevenue = $this->lineAmountMinor($quantity, $this->toScaledInteger((string) $item->unit_price, 4));
-            $lineCostUsd = $this->lineAmountMinor($quantity, $this->toScaledInteger((string) $item->unit_cost_usd, 4));
-            $lineCost = $sale->currency === 'USD' ? $lineCostUsd
-                : $this->divideRounded($this->bigMultiply($lineCostUsd, $this->toScaledInteger($exchangeRate, 6)), '1000000');
+            $lineCost = $this->toScaledInteger((string) $item->cost_amount, 2);
             $item->setAttribute('display_total_price', $this->formatMinor($lineRevenue));
             $item->setAttribute('display_cost_amount', $this->formatMinor($lineCost));
+            $item->setAttribute('display_unit_cost', $quantity === '0' ? '0.0000' : $this->formatScaled($this->divideRounded($this->bigMultiply($lineCost, '100000'), $quantity), 4));
             $item->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($lineRevenue, $lineCost)));
         }
 
@@ -398,9 +389,8 @@ class SaleController extends Controller
                 $unitPrice = $this->toScaledInteger($item['unit_price'], 4);
                 $unitCostUsd = $this->weightedPurchaseCost($productId);
                 $lineTotal = $this->lineAmountMinor($quantity, $unitPrice);
-                $costUsd = $this->lineAmountMinor($quantity, $unitCostUsd);
-                $lineCost = $saleData['currency'] === 'USD' ? $costUsd
-                    : $this->divideRounded($this->bigMultiply($costUsd, $exchangeRate), '1000000');
+                $unitCostInSaleCurrency = $this->weightedPurchaseCostInCurrency($productId, $saleData['currency'], $exchangeRate);
+                $lineCost = $this->lineAmountMinor($quantity, $unitCostInSaleCurrency);
                 $totalMinor = $this->bigAdd($totalMinor, $lineTotal);
                 $costMinor = $this->bigAdd($costMinor, $lineCost);
                 $itemsToCreate[] = [
@@ -501,8 +491,8 @@ class SaleController extends Controller
         $paid = $this->toScaledInteger($data['amount_paid'] ?? '0', 2);
         $exchangeRate = $data['currency'] === 'USD' ? '1000000' : $this->toScaledInteger($data['exchange_rate'], 6);
         $unitCostUsd = $this->weightedPurchaseCost((int) $transfer->product_id);
-        $costUsd = $this->lineAmountMinor($quantity, $unitCostUsd);
-        $cost = $data['currency'] === 'USD' ? $costUsd : $this->divideRounded($this->bigMultiply($costUsd, $exchangeRate), '1000000');
+        $unitCostInSaleCurrency = $this->weightedPurchaseCostInCurrency((int) $transfer->product_id, $data['currency'], $exchangeRate);
+        $cost = $this->lineAmountMinor($quantity, $unitCostInSaleCurrency);
 
         $sale = Sale::create([
             'sale_type' => 'BRANCH', 'customer_id' => null,
@@ -656,20 +646,49 @@ class SaleController extends Controller
         }
     }
 
-    /** Weighted average acquisition cost for a product, kept as USD with four decimals. */
+    /** Weighted average acquisition cost for a product, normalized to USD at purchase time. */
     private function weightedPurchaseCost(int $productId): string
     {
         $weightedCost = '0';
         $quantity = '0';
         $receivedItems = PurchaseItem::query()->where('product_id', $productId)
             ->whereHas('purchase', fn ($purchase) => $purchase->where('status', 'received'))
-            ->get(['quantity', 'unit_cost']);
+            ->get(['quantity', 'unit_cost_usd']);
 
         foreach ($receivedItems as $item) {
             $itemQuantity = $this->toScaledInteger($item->quantity, 3);
             $quantity = $this->bigAdd($quantity, $itemQuantity);
             $weightedCost = $this->bigAdd($weightedCost,
-                $this->bigMultiply($itemQuantity, $this->toScaledInteger($item->unit_cost, 4)));
+                $this->bigMultiply($itemQuantity, $this->toScaledInteger($item->unit_cost_usd, 4)));
+        }
+
+        return $quantity === '0' ? '0' : $this->divideRounded($weightedCost, $quantity);
+    }
+
+    /** Weighted acquisition cost in the sale currency, preserving native same-currency purchase prices. */
+    private function weightedPurchaseCostInCurrency(int $productId, string $currency, string $saleExchangeRate): string
+    {
+        $weightedCost = '0';
+        $quantity = '0';
+        $receivedItems = PurchaseItem::query()->where('product_id', $productId)
+            ->join('purchases', 'purchases.purchase_id', '=', 'purchase_items.purchase_id')
+            ->where('purchases.status', 'received')
+            ->get(['purchase_items.quantity', 'purchase_items.unit_cost', 'purchase_items.unit_cost_usd', 'purchases.currency']);
+
+        foreach ($receivedItems as $item) {
+            $itemQuantity = $this->toScaledInteger($item->quantity, 3);
+            $purchaseCurrency = $item->currency ?: 'USD';
+            if ($purchaseCurrency === $currency) {
+                $unitCost = $this->toScaledInteger($item->unit_cost, 4);
+            } elseif ($currency === 'USD') {
+                $unitCost = $this->toScaledInteger($item->unit_cost_usd, 4);
+            } else {
+                $unitCostUsd = $this->toScaledInteger($item->unit_cost_usd, 4);
+                $unitCost = $this->divideRounded($this->bigMultiply($unitCostUsd, $saleExchangeRate), '1000000');
+            }
+
+            $quantity = $this->bigAdd($quantity, $itemQuantity);
+            $weightedCost = $this->bigAdd($weightedCost, $this->bigMultiply($itemQuantity, $unitCost));
         }
 
         return $quantity === '0' ? '0' : $this->divideRounded($weightedCost, $quantity);
@@ -692,17 +711,15 @@ class SaleController extends Controller
     {
         $total = '0';
         $cost = '0';
-        $exchangeRate = $sale->currency === 'USD' ? '1000000' : $this->toScaledInteger($sale->exchange_rate, 6);
         foreach ($sale->items as $item) {
             $quantity = $this->toScaledInteger($item->quantity, 3);
             $lineTotal = $this->lineAmountMinor($quantity, $this->toScaledInteger($item->unit_price, 4));
-            $lineCostUsd = $this->lineAmountMinor($quantity, $this->toScaledInteger($item->unit_cost_usd, 4));
-            $lineCost = $sale->currency === 'USD' ? $lineCostUsd
-                : $this->divideRounded($this->bigMultiply($lineCostUsd, $exchangeRate), '1000000');
+            $lineCost = $this->toScaledInteger((string) $item->cost_amount, 2);
             $total = $this->bigAdd($total, $lineTotal);
             $cost = $this->bigAdd($cost, $lineCost);
             $item->setAttribute('display_total_price', $this->formatMinor($lineTotal));
             $item->setAttribute('display_cost_amount', $this->formatMinor($lineCost));
+            $item->setAttribute('display_unit_cost', $quantity === '0' ? '0.0000' : $this->formatScaled($this->divideRounded($this->bigMultiply($lineCost, '100000'), $quantity), 4));
             $item->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($lineTotal, $lineCost)));
         }
 
