@@ -11,7 +11,7 @@
   @media(max-width:575.98px){.expense-page .page-actions,.expense-page .page-actions .btn{width:100%}.expense-page .filter-form>*{width:100%}}
 </style>
 <main class="content expense-page" id="main-content">
-  <div class="page-intro anim"><div><h2>مدیریت مصارف</h2><p>مصارف ثبت‌شده را همراه با مبلغ، واحد پول و تاریخ دنبال کنید.</p></div><div class="page-actions"><a href="{{ route('expenses.create') }}" class="btn btn-gradient"><i class="bi bi-plus-lg me-1"></i> ثبت مصرف</a></div></div>
+  <div class="page-intro anim"><div><h2>مدیریت مصارف</h2><p>مصارف ثبت‌شده را همراه با مبلغ، واحد پول و تاریخ دنبال کنید.</p></div><div class="page-actions"><button type="button" class="btn btn-gradient" data-bs-toggle="modal" data-bs-target="#expenseCreateModal"><i class="bi bi-plus-lg me-1"></i> ثبت مصرف</button></div></div>
 
   @if(session('success') || session('error'))
     <div class="toast-container expense-toast"><div id="expenseToast" class="toast baz-toast {{ session('error') ? 'toast-error' : 'toast-success' }}" role="status" aria-live="polite" data-bs-delay="6000"><div class="toast-body"><span class="toast-ico"><i class="bi {{ session('error') ? 'bi-exclamation-lg' : 'bi-check-lg' }}"></i></span><p>{{ session('success') ?? session('error') }}</p><button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="بستن"></button></div></div></div>
@@ -42,11 +42,29 @@
   <x-table-pagination :paginator="$expenses" />
   </section>
 </main>
+<div class="modal fade" id="expenseCreateModal" tabindex="-1" aria-labelledby="expenseCreateModalTitle" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+    <div class="modal-header"><button type="button" class="btn-close me-0 ms-auto" data-bs-dismiss="modal" aria-label="بستن"></button><h2 class="modal-title fs-5" id="expenseCreateModalTitle">ثبت مصرف</h2></div>
+    <div class="modal-body">@if($errors->any())<div class="alert alert-danger"><ul class="mb-0">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif<section class="panel mb-0"><div class="panel-head"><div><h3>مشخصات مصرف</h3><p>فیلدهای دارای ستاره الزامی هستند.</p></div></div><div class="p-3">
+      <form method="POST" action="{{ route('expenses.store') }}" class="row g-3">@csrf
+        <div class="col-12 col-md-6"><label for="modalExpenseTitle" class="form-label">عنوان مصرف <span class="text-danger">*</span></label><input id="modalExpenseTitle" name="title" class="form-control" value="{{ old('title') }}" maxlength="255" required></div>
+        <div class="col-12 col-md-6"><label for="modalExpenseCategory" class="form-label">دسته‌بندی</label><input id="modalExpenseCategory" name="category" class="form-control" value="{{ old('category') }}" maxlength="100" placeholder="برای نمونه: کرایه، برق، معاش"></div>
+        <div class="col-12 col-md-4"><label for="modalExpenseAmount" class="form-label">مبلغ <span class="text-danger">*</span></label><input id="modalExpenseAmount" name="amount" type="number" min="0.01" step="0.01" class="form-control" value="{{ old('amount') }}" required></div>
+        <div class="col-12 col-md-4"><label for="modalExpenseCurrency" class="form-label">واحد پول <span class="text-danger">*</span></label><select id="modalExpenseCurrency" name="currency" class="form-select" required><option value="USD" @selected(old('currency','USD')==='USD')>USD — دلار</option><option value="AFN" @selected(old('currency')==='AFN')>AFN — افغانی</option></select></div>
+        <div class="col-12 col-md-4"><label for="modalExpenseDate" class="form-label">تاریخ مصرف <span class="text-danger">*</span></label><input id="modalExpenseDate" name="expense_date" type="date" class="form-control" value="{{ old('expense_date',now()->format('Y-m-d')) }}" required></div>
+        <div class="col-12"><label class="form-label">پرداخت از حساب نقد یا بانک فروشگاه اصلی <span class="text-danger">*</span></label><select name="account_id" class="form-select" required><option value="">انتخاب حساب پرداخت</option>@foreach($paymentAccounts as $account)<option value="{{ $account->account_id }}" @selected((string)old('account_id')===(string)$account->account_id)>{{ $account->name }} · {{ $account->account_code }}</option>@endforeach</select></div>
+        <div class="col-12"><label for="modalExpenseNote" class="form-label">یادداشت</label><textarea id="modalExpenseNote" name="note" rows="3" maxlength="5000" class="form-control">{{ old('note') }}</textarea></div>
+        <div class="col-12 d-flex justify-content-end gap-2"><button type="button" class="btn btn-soft" data-bs-dismiss="modal">انصراف</button><button class="btn btn-gradient" type="submit"><i class="bi bi-check-lg me-1"></i>ثبت مصرف</button></div>
+      </form>
+    </div></section></div>
+  </div></div>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
   const toast = document.getElementById('expenseToast');
   if (toast) bootstrap.Toast.getOrCreateInstance(toast).show();
+  @if($errors->any()) bootstrap.Modal.getOrCreateInstance(document.getElementById('expenseCreateModal')).show(); @endif
   document.querySelectorAll('.expense-delete-form').forEach((form) => form.addEventListener('submit', (event) => {
     event.preventDefault();
     Swal.fire({title:'حذف مصرف؟',text:'این مصرف برای همیشه حذف می‌شود.',icon:'warning',showCancelButton:true,confirmButtonText:'حذف مصرف',cancelButtonText:'انصراف',reverseButtons:true}).then((result) => { if (result.isConfirmed) form.submit(); });

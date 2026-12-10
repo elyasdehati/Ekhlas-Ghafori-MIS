@@ -39,6 +39,7 @@ class ExpenseController extends Controller
             'perPage' => $perPage,
             'totalUsd' => Expense::where('currency', 'USD')->sum('amount'),
             'totalAfn' => Expense::where('currency', 'AFN')->sum('amount'),
+            'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
         ]);
     }
 
