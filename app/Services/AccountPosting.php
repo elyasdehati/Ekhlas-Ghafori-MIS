@@ -70,9 +70,50 @@ class AccountPosting
         $this->post($cash, 'in', 'adjustment', $amount, $sale->currency, 'sale_payment_cash', $sale->sale_id, $date, 'دریافت پرداخت فروش #'.$sale->sale_id);
     }
 
+    /** Reverse a reduction in a sale's recorded payments against the cash accounts that received them. */
+    public function reverseSalePayment(Sale $sale, string $amount, string $date): void
+    {
+        $remainingMinor = $this->amountToMinorUnits($amount);
+        $receipts = DB::table('account_transactions')
+            ->where('source_id', $sale->sale_id)
+            ->whereIn('source_type', ['sale_payment_cash', 'sale_payment_reversal'])
+            ->select('account_id')
+            ->selectRaw("SUM(CASE WHEN source_type = 'sale_payment_cash' AND direction = 'in' THEN amount WHEN source_type = 'sale_payment_reversal' AND direction = 'out' THEN -amount ELSE 0 END) AS refundable_amount")
+            ->selectRaw("MAX(CASE WHEN source_type = 'sale_payment_cash' THEN transaction_id ELSE 0 END) AS last_receipt_id")
+            ->groupBy('account_id')->havingRaw("SUM(CASE WHEN source_type = 'sale_payment_cash' AND direction = 'in' THEN amount WHEN source_type = 'sale_payment_reversal' AND direction = 'out' THEN -amount ELSE 0 END) > 0")
+            ->orderByDesc('last_receipt_id')->get();
+
+        foreach ($receipts as $receipt) {
+            if ($remainingMinor === 0) break;
+            $availableMinor = $this->amountToMinorUnits((string) $receipt->refundable_amount);
+            $reversalMinor = min($remainingMinor, $availableMinor);
+            $reversalAmount = $this->minorUnitsToAmount($reversalMinor);
+            $account = Account::query()->find($receipt->account_id);
+            if (! $account) continue;
+
+            $this->post($account, 'out', 'adjustment', $reversalAmount, $sale->currency, 'sale_payment_reversal', $sale->sale_id, $date, 'اصلاح پرداخت فروش #'.$sale->sale_id);
+            $remainingMinor -= $reversalMinor;
+        }
+
+        if ($remainingMinor > 0) {
+            throw ValidationException::withMessages(['amount_paid' => 'برای کاهش این مبلغ، دریافت‌های قبلی آن در حساب‌ها پیدا نشد؛ ماندهٔ حساب به‌صورت امن تغییر نکرد.']);
+        }
+    }
+
     public function adjustSaleReceivable(Sale $sale, string $oldDue, string $newDue, string $date): void
     {
         $this->adjustControlBalance('receivables', $oldDue, $newDue, $sale->currency, 'sale_edit_adjustment', $sale->sale_id, $date, 'تعدیل ماندهٔ فروش #'.$sale->sale_id);
+    }
+
+    /** Read this sale's actual receivable balance from its ledger postings. */
+    public function saleReceivableBalance(Sale $sale): string
+    {
+        return (string) (DB::table('account_transactions')
+            ->where('source_id', $sale->sale_id)
+            ->where('currency', $sale->currency)
+            ->whereIn('source_type', ['sale_receivable', 'sale_payment_receivable', 'sale_edit_adjustment'])
+            ->selectRaw("CAST(COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END), 0) AS DECIMAL(18,2)) AS balance")
+            ->value('balance') ?? '0.00');
     }
 
     public function initializeLegacySaleReceivable(Sale $sale): void
@@ -266,5 +307,16 @@ class AccountPosting
     private function minDecimal(string $left, string $right): string
     {
         return DB::selectOne('SELECT LEAST(CAST(? AS DECIMAL(18,2)), CAST(? AS DECIMAL(18,2))) AS amount', [$left, $right])->amount;
+    }
+
+    private function amountToMinorUnits(string $amount): int
+    {
+        [$whole, $fraction] = array_pad(explode('.', $amount, 2), 2, '');
+        return (int) (ltrim($whole, '0') ?: '0') * 100 + (int) str_pad(substr($fraction, 0, 2), 2, '0');
+    }
+
+    private function minorUnitsToAmount(int $amount): string
+    {
+        return intdiv($amount, 100).'.'.str_pad((string) ($amount % 100), 2, '0', STR_PAD_LEFT);
     }
 }

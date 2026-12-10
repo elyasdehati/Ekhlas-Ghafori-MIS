@@ -6,44 +6,70 @@
   .sale-detail .summary-card{height:100%;border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:1rem 1.1rem}
   .sale-detail .summary-label{font-size:.85rem;color:var(--muted,#64748b)}.sale-detail .summary-value{font-size:1.15rem;font-weight:700;direction:ltr;text-align:right;unicode-bidi:isolate}
   .sale-detail .sale-toast{position:fixed;top:1rem;right:1rem;z-index:1090;width:min(390px,calc(100vw - 2rem))}
-  .sale-detail .table-modern th,.sale-detail .table-modern td{vertical-align:middle}.sale-detail .items-table{width:100%;min-width:1000px;table-layout:fixed}.sale-detail .items-table td:first-child{white-space:normal;overflow-wrap:anywhere}.sale-detail .items-table th{background:rgba(99,102,241,.06)}.sale-detail .detail-actions{display:flex;gap:.5rem;flex-wrap:wrap}.sale-detail .money{direction:ltr;text-align:right;unicode-bidi:isolate;white-space:nowrap}
+  .sale-detail .detail-actions{display:flex;gap:.5rem;flex-wrap:wrap}.sale-detail .money{direction:ltr;text-align:right;unicode-bidi:isolate;white-space:nowrap}
+  .sale-detail .sale-info-list,.sale-detail .sale-total-list{display:grid;grid-template-columns:1fr;gap:.5rem;max-width:none}
+  .sale-detail .sale-info-row,.sale-detail .sale-total-row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);align-items:center;gap:.5rem;width:100%;min-width:0;padding:.15rem .30rem;border:0;border-radius:9px;background:transparent}
+  .sale-detail .sale-info-row span,.sale-detail .sale-total-row span{color:var(--muted,#64748b);font-size:.82rem}.sale-detail .sale-info-row strong,.sale-detail .sale-total-row strong{text-align:left;overflow-wrap:anywhere}
+  .sale-detail .sale-product-scroll{overflow-x:auto;padding:0 .7rem .7rem}
+  .sale-detail .sale-product-header,.sale-detail .sale-product-row{display:grid;grid-template-columns:minmax(190px,1.7fr) repeat(5,minmax(125px,1fr));min-width:940px;align-items:center}
+  .sale-detail .sale-product-header{border:1px solid var(--border);border-radius:10px 10px 0 0;background:rgba(99,102,241,.07);font-weight:700}
+  .sale-detail .sale-product-row{border:0;border-radius:8px;margin-top:.3rem;background:color-mix(in srgb,var(--surface) 92%,var(--text) 8%)}
+  .sale-detail .sale-product-header>div,.sale-detail .sale-product-row>div{padding:.6rem .55rem;text-align:center;overflow-wrap:anywhere}
+  .sale-detail .sale-product-row>div:first-child{text-align:right;font-weight:600}
+  .sale-detail .sale-total-list{margin:0 .7rem .7rem}
+  .sale-detail .items-empty{padding:2rem;text-align:center;color:var(--muted,#64748b)}
+  @media(min-width:768px){.sale-detail .sale-info-row,.sale-detail .sale-total-row{width:50%}}
+  @media(min-width:992px){.sale-detail .sale-info-row,.sale-detail .sale-total-row{width:25%}}
 </style>
 <main class="content sale-detail" id="main-content">
   <div class="page-intro anim"><div><h2>جزئیات فروش #{{ $sale->sale_id }}</h2><p>{{ $sale->sale_date?->format('Y/m/d H:i') }} · {{ $sale->sale_type==='BRANCH' ? 'فروش به شعبه' : 'فروش به مشتری' }}</p></div><div class="page-actions detail-actions">
-    @if($sale->sale_type==='CUSTOMER' && !$sale->stock_transfer_id)<a href="{{ route('sales.edit',$sale->sale_id) }}" class="btn btn-gradient"><i class="bi bi-pencil-square me-1"></i> ویرایش فروش</a><form method="POST" action="{{ route('sales.destroy',$sale->sale_id) }}" class="sale-delete-form">@csrf @method('DELETE')<button type="submit" class="btn btn-danger"><i class="bi bi-trash3 me-1"></i> حذف فروش</button></form>@endif
+    @if($sale->sale_type==='CUSTOMER' && !$sale->stock_transfer_id)<button type="button" class="btn btn-gradient" data-bs-toggle="modal" data-bs-target="#saleEditModal"><i class="bi bi-pencil-square me-1"></i> ویرایش فروش</button><form method="POST" action="{{ route('sales.destroy',$sale->sale_id) }}" class="sale-delete-form">@csrf @method('DELETE')<button type="submit" class="btn btn-danger"><i class="bi bi-trash3 me-1"></i> حذف فروش</button></form>@endif
     <a href="{{ $sale->customer_id ? route('customers.show',$sale->customer_id) : route('all.sales') }}" class="btn btn-soft"><i class="bi bi-arrow-right me-1"></i>{{ $sale->customer_id ? 'سابقهٔ مشتری' : 'بازگشت به فروش‌ها' }}</a></div></div>
   @if(session('success') || session('error') || $errors->any())<div class="toast-container sale-toast"><div id="saleToast" class="toast baz-toast {{ session('error') || $errors->any() ? 'toast-error' : 'toast-success' }}" role="status" aria-live="polite" data-bs-delay="7000"><div class="toast-body"><span class="toast-ico"><i class="bi {{ session('error') || $errors->any() ? 'bi-exclamation-lg' : 'bi-check-lg' }}"></i></span><p>{{ session('success') ?? session('error') ?? $errors->first() }}</p><button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="بستن"></button></div></div></div>@endif
 
   @php($symbol=$sale->currency==='USD'?'$':'؋')
-  <div class="row g-3 mb-3 anim">
-    <div class="col-6 col-xl-3"><div class="summary-card"><div class="summary-label">مجموع فروش</div><div class="summary-value">{{ number_format((float)$sale->display_total_amount,2) }} {{ $symbol }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="summary-card"><div class="summary-label">پرداخت‌شده</div><div class="summary-value text-success">{{ number_format((float)$sale->display_amount_paid,2) }} {{ $symbol }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="summary-card"><div class="summary-label">باقی‌مانده</div><div class="summary-value {{ (float)$sale->display_due_amount>0?'text-danger':'text-success' }}">{{ number_format((float)$sale->display_due_amount,2) }} {{ $symbol }}</div></div></div>
-    <div class="col-6 col-xl-3"><div class="summary-card"><div class="summary-label">سود / زیان فروش</div><div class="summary-value {{ (float)$sale->display_profit_loss < 0 ? 'text-danger' : 'text-success' }}">{{ number_format((float)$sale->display_profit_loss,2) }} {{ $symbol }}</div><small class="text-muted">مجموع فروش منهای هزینهٔ خرید؛ مستقل از پرداخت</small></div></div>
-  </div>
+  <section class="panel anim mb-3"><div class="panel-head"><div><h3>مشخصات فروش</h3></div></div><div class="p-3 sale-info-list">
+    <div class="sale-info-row"><span>نام مشتری</span><strong>@if($sale->customer)<a href="{{ route('customers.show',$sale->customer_id) }}">{{ $sale->customer->name }}</a>@elseif($sale->sale_type==='BRANCH'){{ $sale->buyerBranch?->name ?? 'شعبه حذف‌شده' }}@else مشتری حذف‌شده @endif</strong></div>
+    <div class="sale-info-row"><span>شماره تماس</span><strong>{{ $sale->customer?->phone ?: '—' }}</strong></div>
+    <div class="sale-info-row"><span>ایمیل</span><strong>{{ $sale->customer?->email ?: '—' }}</strong></div>
+    <div class="sale-info-row"><span>موقعیت فروشنده</span><strong>{{ $sale->sellerBranch?->name ?? ($sale->sellerWarehouse?->location ?? 'موقعیت حذف‌شده') }}</strong></div>
+  </div></section>
 
-  <section class="panel anim mb-3"><div class="panel-head"><div><h3>اطلاعات فروش</h3></div></div><div class="p-3"><dl class="row mb-0"><dt class="col-sm-3 mb-2">نوع فروش</dt><dd class="col-sm-9">{{ $sale->sale_type==='BRANCH' ? 'فروش به شعبه' : 'فروش به مشتری' }}</dd>
-    @if($sale->sale_type==='BRANCH')<dt class="col-sm-3 mb-2">شعبهٔ خریدار</dt><dd class="col-sm-9">{{ $sale->buyerBranch?->name ?? 'شعبه حذف‌شده' }}</dd>@else<dt class="col-sm-3 mb-2">مشتری</dt><dd class="col-sm-9">@if($sale->customer)<a href="{{ route('customers.show',$sale->customer_id) }}">{{ $sale->customer->name }}</a> · {{ $sale->customer->phone ?: 'بدون شماره تماس' }}@else مشتری حذف‌شده @endif</dd>@endif
-    <dt class="col-sm-3 mb-2">موقعیت فروشنده</dt><dd class="col-sm-9">{{ $sale->sellerBranch?->name ?? ($sale->sellerWarehouse?->location ?? 'موقعیت حذف‌شده') }}</dd>
-    <dt class="col-sm-3 mb-2">واحد پول</dt><dd class="col-sm-9">{{ $sale->currency }} @if($sale->currency==='AFN') · نرخ تبدیل: {{ $sale->exchange_rate }} AFN/USD @endif</dd>
-    <dt class="col-sm-3">هزینهٔ ثبت‌شده</dt><dd class="col-sm-9">{{ number_format((float)$sale->display_total_cost,2) }} {{ $symbol }} <small class="text-muted">(هزینه بر اساس میانگین خریدهای دریافت‌شده هنگام فروش)</small></dd>
-  </dl></div></section>
-
-  <section class="panel anim mb-3"><div class="panel-head"><div><h3>اقلام فروش و محاسبهٔ سود / زیان</h3><p>سود/زیان هر ردیف از مبلغ فروش منهای هزینهٔ خرید همان محصول محاسبه می‌شود؛ مبلغ پرداخت مشتری در محاسبه دخالت ندارد.</p></div></div><x-table-toolbar :paginator="$items" :per-page="$perPage" /><div class="table-responsive"><table class="table table-modern items-table mb-0"><colgroup><col style="width:24%"><col style="width:8%"><col style="width:14%"><col style="width:14%"><col style="width:14%"><col style="width:14%"><col style="width:12%"></colgroup><thead><tr><th>محصول</th><th>تعداد</th><th>قیمت واحد فروش</th><th>مبلغ فروش</th><th>قیمت واحد خرید ({{ $sale->currency }})</th><th>هزینهٔ خرید</th><th>سود / زیان</th></tr></thead><tbody>
-    @foreach($items as $item)
-      @php($lineProfit=(float)$item->display_profit_loss)
-      <tr><td><strong>{{ $item->product?->name ?? 'محصول حذف‌شده' }}</strong><small class="d-block text-muted">شناسه: {{ $item->product_id }}</small></td><td dir="ltr">{{ $item->quantity }}</td><td>{{ number_format((float)$item->unit_price,4) }} {{ $symbol }}</td><td>{{ number_format((float)$item->display_total_price,2) }} {{ $symbol }}</td><td>{{ number_format((float)$item->display_unit_cost,4) }} {{ $symbol }}</td><td>{{ number_format((float)$item->display_cost_amount,2) }} {{ $symbol }}</td><td class="fw-semibold {{ $lineProfit < 0 ? 'text-danger' : 'text-success' }}">{{ number_format($lineProfit,2) }} {{ $symbol }}</td></tr>
-    @endforeach
-  </tbody><tfoot><tr class="fw-bold"><td colspan="3">مجموع</td><td>{{ number_format((float)$sale->display_total_amount,2) }} {{ $symbol }}</td><td></td><td>{{ number_format((float)$sale->display_total_cost,2) }} {{ $symbol }}</td><td class="{{ (float)$sale->display_profit_loss < 0 ? 'text-danger' : 'text-success' }}">{{ number_format((float)$sale->display_profit_loss,2) }} {{ $symbol }}</td></tr></tfoot></table></div><x-table-pagination :paginator="$items" /></section>
+  <section class="panel anim mb-3"><div class="panel-head"><div><h3>اقلام فروش</h3></div></div><x-table-toolbar :paginator="$items" :per-page="$perPage" />
+    <div class="sale-product-scroll"><div class="sale-product-header"><div>اسم محصول</div><div>تعداد</div><div>قیمت واحد خرید</div><div>قیمت واحد فروش</div><div>مبلغ پرداخت‌شده</div><div>باقی</div></div>
+      @forelse($items as $item)
+        <div class="sale-product-row"><div class="text-center">{{ $item->product?->name ?? 'محصول حذف‌شده' }}</div><div dir="ltr">{{ $item->quantity }}</div><div dir="ltr">{{ number_format((float)$item->display_unit_cost,4) }} {{ $symbol }}</div><div dir="ltr">{{ number_format((float)$item->unit_price,4) }} {{ $symbol }}</div><div dir="ltr" class="text-success">{{ number_format((float)$item->display_allocated_paid,2) }} {{ $symbol }}</div><div dir="ltr" class="text-danger">{{ number_format((float)$item->display_allocated_due,2) }} {{ $symbol }}</div></div>
+      @empty<div class="items-empty">برای این فروش قلمی ثبت نشده است.</div>@endforelse
+    </div>
+    <x-table-pagination :paginator="$items" />
+    <hr>
+    <div class="sale-total-list">
+      <div class="sale-total-row"><span>مجموعه اقلام</span><strong >{{ number_format((float)$sale->display_total_quantity,3) }}</strong></div>
+      <div class="sale-total-row"><span>مجموع قیمت خرید</span><strong >{{ number_format((float)$sale->display_total_cost,2) }} {{ $symbol }}</strong></div>
+      <div class="sale-total-row"><span>مجموع قیمت فروش</span><strong >{{ number_format((float)$sale->display_total_amount,2) }} {{ $symbol }}</strong></div>
+      <div class="sale-total-row"><span>مجموع باقی</span><strong  class="{{ (float)$sale->display_due_amount>0?'text-danger':'text-success' }}">{{ number_format((float)$sale->display_due_amount,2) }} {{ $symbol }}</strong></div>
+      <div class="sale-total-row"><span>مجموع پرداخت‌شده</span><strong  class="text-success">{{ number_format((float)$sale->display_amount_paid,2) }} {{ $symbol }}</strong></div>
+      <div class="sale-total-row"><span>مجموع سود / زیان</span><strong  class="{{ (float)$sale->display_paid_profit_loss<0?'text-danger':'text-success' }}">{{ number_format((float)$sale->display_paid_profit_loss,2) }} {{ $symbol }}</strong></div>
+    </div>
+  </section>
 
   @if((float)$sale->display_due_amount>0)
     <section class="panel anim"><div class="panel-head"><div><h3>ثبت پرداخت</h3><p>دریافت وجه به حساب نقد یا بانک فروشگاه اصلی ثبت می‌شود.</p></div></div><div class="p-3"><form method="POST" action="{{ route('sales.payments.store',$sale->sale_id) }}" class="row g-3 align-items-end">@csrf<div class="col-12 col-md-4"><label for="paymentAmount" class="form-label">مبلغ پرداخت ({{ $sale->currency }})</label><input id="paymentAmount" name="payment_amount" type="number" min="0.01" step="0.01" class="form-control" required></div><div class="col-12 col-md-4"><label class="form-label">واریز به حساب</label><select name="payment_account_id" class="form-select" required><option value="">انتخاب حساب نقد یا بانک</option>@foreach($paymentAccounts as $account)<option value="{{ $account->account_id }}">{{ $account->name }} · {{ $account->account_code }}</option>@endforeach</select></div><div class="col-12 col-md-3"><label class="form-label">تاریخ دریافت</label><input name="payment_date" type="date" class="form-control" value="{{ now()->format('Y-m-d') }}" required></div><div class="col-12"><button type="submit" class="btn btn-gradient"><i class="bi bi-cash-coin me-1"></i> ثبت پرداخت</button></div></form></div></section>
   @endif
 </main>
+@if($sale->sale_type==='CUSTOMER' && !$sale->stock_transfer_id)
+<div class="modal fade" id="saleEditModal" tabindex="-1" aria-labelledby="saleEditModalTitle" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+    <div class="modal-header"><button type="button" class="btn-close me-0 ms-auto" data-bs-dismiss="modal" aria-label="بستن"></button><h2 class="modal-title fs-5" id="saleEditModalTitle">ویرایش فروش #{{ $sale->sale_id }}</h2></div>
+    <div class="modal-body"><div class="sale-modal-form">@include('user.backend.sale._form', ['saleModal' => true, 'saleEdit' => true])</div></div>
+  </div></div>
+</div>
+@endif
 <script>
 document.addEventListener('DOMContentLoaded', () => {
   const toast = document.getElementById('saleToast');
   if (toast) bootstrap.Toast.getOrCreateInstance(toast).show();
+  @if($errors->any() && $sale->sale_type==='CUSTOMER' && !$sale->stock_transfer_id) bootstrap.Modal.getOrCreateInstance(document.getElementById('saleEditModal')).show(); @endif
 });
 </script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>

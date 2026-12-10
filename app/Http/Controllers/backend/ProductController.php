@@ -17,6 +17,7 @@ class ProductController extends Controller
     public function AllProduct(){
         $mainBranchId = Branch::where('is_main', true)->value('branch_id');
         $products = Product::query()
+            ->withSum(['stocks as warehouse_stock' => fn ($query) => $query->whereNotNull('warehouse_id')], 'quantity')
             ->withSum(['stocks as main_branch_stock' => fn ($query) => $query->where('branch_id', $mainBranchId)], 'quantity')
             ->orderByDesc('created_at')->get();
         return view('user.backend.product.index', [

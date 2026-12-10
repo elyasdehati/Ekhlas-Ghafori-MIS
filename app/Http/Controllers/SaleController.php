@@ -11,6 +11,7 @@ use App\Models\SaleItem;
 use App\Models\Stock;
 use App\Models\Warehouse;
 use App\Services\AccountPosting;
+use App\Services\ExchangeRateService;
 use App\Support\TablePagination;
 use App\Support\DatePeriodFilter;
 use Illuminate\Database\QueryException;
@@ -55,7 +56,7 @@ class SaleController extends Controller
         $totalsQuery = (clone $sales)->setEagerLoads([]);
         $totalsQuery->getQuery()->columns = null;
         $totalsQuery->getQuery()->orders = null;
-        $saleTotals = $totalsQuery->selectRaw('currency, COALESCE(SUM(total_amount),0) AS total_amount, COALESCE(SUM(amount_paid),0) AS amount_paid, COALESCE(SUM(due_amount),0) AS due_amount, COALESCE(SUM(profit_loss),0) AS profit_loss')->groupBy('currency')->get()->keyBy('currency');
+        $saleTotals = $totalsQuery->selectRaw('currency, COALESCE(SUM(total_amount),0) AS total_amount, COALESCE(SUM(total_cost),0) AS total_cost, COALESCE(SUM(amount_paid),0) AS amount_paid, COALESCE(SUM(due_amount),0) AS due_amount, COALESCE(SUM(profit_loss),0) AS profit_loss')->groupBy('currency')->get()->keyBy('currency');
         $itemTotalsQuery = (clone $sales)->setEagerLoads([]);
         $itemTotalsQuery->getQuery()->columns = null;
         $itemTotalsQuery->getQuery()->orders = null;
@@ -114,6 +115,8 @@ class SaleController extends Controller
             'mainBranch' => $mainBranch,
             'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($saleFormProducts->pluck('product_id')),
             'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
+            'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
+            'purchaseUnitCosts' => Product::purchaseUnitCostsInLatestCurrency($saleFormProducts->pluck('product_id')),
         ]);
     }
 
@@ -125,7 +128,9 @@ class SaleController extends Controller
             'customers' => Customer::orderBy('name')->get(),
             'mainBranch' => Branch::where('is_main', true)->first(),
             'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
+            'purchaseUnitCosts' => Product::purchaseUnitCostsInLatestCurrency($products->pluck('product_id')),
             'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
+            'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
         ]);
     }
 
@@ -279,44 +284,67 @@ class SaleController extends Controller
     public function ShowSale(Request $request, int $saleId)
     {
         $perPage = TablePagination::perPage($request);
-        $sale = Sale::with(['customer', 'sellerBranch', 'sellerWarehouse', 'buyerBranch'])
+        $sale = Sale::with(['customer', 'sellerBranch', 'sellerWarehouse', 'buyerBranch', 'items'])
             ->findOrFail($saleId);
         $totals = $sale->items()->selectRaw(
-            'COALESCE(SUM(ROUND(quantity * unit_price, 2)), 0) AS revenue_total, COALESCE(SUM(cost_amount), 0) AS cost_total'
+            'COALESCE(SUM(ROUND(quantity * unit_price, 2)), 0) AS revenue_total, COALESCE(SUM(cost_amount), 0) AS cost_total, COALESCE(SUM(quantity), 0) AS quantity_total'
         )->first();
         $revenue = $this->toScaledInteger((string) $totals->revenue_total, 2);
         $cost = $this->toScaledInteger((string) $totals->cost_total, 2);
         $paid = $this->toScaledInteger((string) $sale->amount_paid, 2);
         $sale->setAttribute('display_total_amount', $this->formatMinor($revenue));
         $sale->setAttribute('display_total_cost', $this->formatMinor($cost));
+        $sale->setAttribute('display_total_quantity', (string) $totals->quantity_total);
         $sale->setAttribute('display_amount_paid', $this->formatMinor($paid));
         $sale->setAttribute('display_due_amount', $this->formatMinor($this->bigCompare($paid, $revenue) >= 0 ? '0' : $this->bigSubtract($revenue, $paid)));
         $sale->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($revenue, $cost)));
+        $sale->setAttribute('display_paid_profit_loss', $this->formatSignedMinor($this->signedDifference($paid, $cost)));
         $items = $sale->items()->with('product')->paginate($perPage)->withQueryString();
         foreach ($items as $item) {
             $quantity = $this->toScaledInteger((string) $item->quantity, 3);
             $lineRevenue = $this->lineAmountMinor($quantity, $this->toScaledInteger((string) $item->unit_price, 4));
             $lineCost = $this->toScaledInteger((string) $item->cost_amount, 2);
+            $allocatedPaid = $revenue === '0' ? '0' : $this->divideRounded($this->bigMultiply($lineRevenue, $paid), $revenue);
             $item->setAttribute('display_total_price', $this->formatMinor($lineRevenue));
+            $item->setAttribute('display_allocated_paid', $this->formatMinor($allocatedPaid));
+            $item->setAttribute('display_allocated_due', $this->formatMinor($this->bigSubtract($lineRevenue, $allocatedPaid)));
             $item->setAttribute('display_cost_amount', $this->formatMinor($lineCost));
             $item->setAttribute('display_unit_cost', $quantity === '0' ? '0.0000' : $this->formatScaled($this->divideRounded($this->bigMultiply($lineCost, '100000'), $quantity), 4));
-            $item->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($lineRevenue, $lineCost)));
+            $item->setAttribute('display_paid_profit_loss', $this->formatSignedMinor($this->signedDifference($allocatedPaid, $lineCost)));
         }
 
-        return view('user.backend.sale.show', ['sale' => $sale, 'items' => $items, 'perPage' => $perPage, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts()]);
+        $products = Product::where('status', 'active')->orWhereIn('product_id', $sale->items->pluck('product_id')->unique())->orderBy('name')->get();
+        return view('user.backend.sale.show', [
+            'sale' => $sale,
+            'items' => $items,
+            'perPage' => $perPage,
+            'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
+            'products' => $products,
+            'customers' => Customer::orderBy('name')->get(),
+            'mainBranch' => $sale->sellerBranch ?: Branch::where('is_main', true)->first(),
+            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
+            'purchaseUnitCosts' => Product::purchaseUnitCostsInLatestCurrency($products->pluck('product_id')),
+            'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
+        ]);
     }
 
     public function EditSale(int $saleId)
     {
-        $sale = Sale::with('items')->where('sale_type', 'CUSTOMER')->findOrFail($saleId);
-        $products = Product::where('status', 'active')->orderBy('name')->get();
+        $sale = Sale::with(['items', 'sellerBranch', 'sellerWarehouse'])->where('sale_type', 'CUSTOMER')->findOrFail($saleId);
+        $existingProductIds = $sale->items->pluck('product_id')->unique();
+        $products = Product::where('status', 'active')->orWhereIn('product_id', $existingProductIds)->orderBy('name')->get();
+        $sellerBranch = $sale->branch_id ? Branch::find($sale->branch_id) : null;
+        $mainBranch = $sellerBranch ?: Branch::where('is_main', true)->first();
 
         return view('user.backend.sale.edit', [
             'sale' => $sale,
             'products' => $products,
             'customers' => Customer::orderBy('name')->get(),
+            'mainBranch' => $mainBranch,
             'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
+            'purchaseUnitCosts' => Product::purchaseUnitCostsInLatestCurrency($products->pluck('product_id')),
             'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
+            'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
         ]);
     }
 
@@ -341,10 +369,8 @@ class SaleController extends Controller
                 throw ValidationException::withMessages(['sale' => 'فقط فروش مستقیم به مشتری از این صفحه قابل ویرایش است.']);
             }
             if ($sale->financially_posted && $saleData['currency'] !== $sale->currency) throw ValidationException::withMessages(['currency' => 'ارز فروش پس از ثبت مالی قابل تغییر نیست.']);
-            $oldDue = (string) $sale->due_amount;
             $oldPaid = $this->toScaledInteger((string) $sale->amount_paid, 2);
             $legacyPaid = $oldPaid;
-            if ($this->bigCompare($this->toScaledInteger($saleData['amount_paid'] ?? '0', 2), $oldPaid) < 0) throw ValidationException::withMessages(['amount_paid' => 'مبلغ پرداخت‌شده را نمی‌توان در ویرایش کاهش داد؛ از پرداخت‌های ثبت‌شده استفاده کنید.']);
 
             $locationType = $sale->branch_id ? 'branch' : 'warehouse';
             $locationId = (int) ($sale->branch_id ?: $sale->warehouse_id);
@@ -430,12 +456,17 @@ class SaleController extends Controller
                     $posting->collectSalePayment($sale, (int) $saleData['payment_account_id'], $this->formatMinor($addedPaid), $saleData['sale_date']);
                 }
             } else {
-                $addedPaid = $this->bigSubtract($newPaid, $oldPaid);
-                if ($addedPaid !== '0') {
+                $paidComparison = $this->bigCompare($newPaid, $oldPaid);
+                if ($paidComparison > 0) {
+                    $addedPaid = $this->bigSubtract($newPaid, $oldPaid);
                     if (! $posting->validMainPaymentAccount($saleData['payment_account_id'] ?? null)) throw ValidationException::withMessages(['payment_account_id' => 'برای پرداخت افزوده‌شده، حساب نقد یا بانک را انتخاب کنید.']);
                     $posting->collectSalePayment($sale, (int) $saleData['payment_account_id'], $this->formatMinor($addedPaid), $saleData['sale_date']);
+                } elseif ($paidComparison < 0) {
+                    $reducedPaid = $this->bigSubtract($oldPaid, $newPaid);
+                    $posting->reverseSalePayment($sale, $this->formatMinor($reducedPaid), $saleData['sale_date']);
                 }
-                $posting->adjustSaleReceivable($sale, $oldDue, (string) $sale->due_amount, $saleData['sale_date']);
+                $ledgerDue = $posting->saleReceivableBalance($sale);
+                $posting->adjustSaleReceivable($sale, $ledgerDue, (string) $sale->due_amount, $saleData['sale_date']);
             }
         }, 3);
 
@@ -704,6 +735,7 @@ class SaleController extends Controller
         $sale->setAttribute('display_amount_paid', $this->formatMinor($paid));
         $sale->setAttribute('display_due_amount', $this->formatMinor($this->bigCompare($paid, $total) >= 0 ? '0' : $this->bigSubtract($total, $paid)));
         $sale->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($total, $cost)));
+        $sale->setAttribute('display_paid_profit_loss', $this->formatSignedMinor($this->signedDifference($paid, $cost)));
     }
 
     /** Sale profit is based on item revenue less the captured purchase cost; payments are excluded. */

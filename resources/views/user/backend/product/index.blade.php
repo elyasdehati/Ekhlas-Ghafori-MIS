@@ -58,6 +58,11 @@
       @endforeach
     </div>
     <div class="d-flex align-items-center gap-2 flex-wrap">
+        <select class="form-select" data-product-stock-filter aria-label="فیلتر موجودی محصول" style="width:auto;min-width:190px">
+            <option value="">همهٔ موجودی‌ها</option>
+            <option value="warehouse">موجودی گدام</option>
+            <option value="main-branch">موجودی شعبهٔ اصلی</option>
+         </select>
       <div class="toolbar-search"><i class="bi bi-search"></i><input type="search" placeholder="جستجوی محصول…" data-product-search aria-label="جستجوی محصولات"></div>
       <span class="products-count" data-products-count>{{ $products->count() }} محصول</span>
     </div>
@@ -65,7 +70,7 @@
 
   <div class="row g-4" data-products-grid>
     @forelse($products as $product)
-      <div class="col-11 col-sm-5 col-lg-5 col-xl-4 col-xxl-3 product-item mx-auto" data-product-category="{{ $product->category }}" data-product-name="{{ $product->name }}" data-product-barcode="{{ $product->barcode }}">
+      <div class="col-11 col-sm-5 col-lg-5 col-xl-4 col-xxl-3 product-item mx-auto" data-product-category="{{ $product->category }}" data-product-name="{{ $product->name }}" data-product-barcode="{{ $product->barcode }}" data-warehouse-stock="{{ $product->warehouse_stock ?? 0 }}" data-main-branch-stock="{{ $product->main_branch_stock ?? 0 }}">
         <article class="product-card" style="--accent:#6366f1">
           <div class="product-media">
             @if($product->image)
@@ -327,6 +332,7 @@
 
     const items = Array.from(document.querySelectorAll('.product-item'));
     const search = document.querySelector('[data-product-search]');
+    const stockFilter = document.querySelector('[data-product-stock-filter]');
     const count = document.querySelector('[data-products-count]');
     const empty = document.querySelector('[data-products-empty]');
     const grid = document.querySelector('[data-products-grid]');
@@ -343,7 +349,12 @@
         const matchesCategory = category === 'all' || item.dataset.productCategory === category;
         const searchableText = normalizeSearch(item.dataset.productName + ' ' + item.dataset.productBarcode);
         const matchesSearch = searchableText.includes(query);
-        const show = matchesCategory && matchesSearch;
+        const matchesStock = stockFilter.value === 'warehouse'
+          ? Number(item.dataset.warehouseStock || 0) > 0
+          : stockFilter.value === 'main-branch'
+            ? Number(item.dataset.mainBranchStock || 0) > 0
+            : true;
+        const show = matchesCategory && matchesSearch && matchesStock;
         item.classList.toggle('d-none', !show);
         if (show) visible++;
       });
@@ -352,6 +363,7 @@
       grid.classList.toggle('d-none', visible === 0 && items.length > 0);
     }
     search.addEventListener('input', filterProducts);
+    stockFilter.addEventListener('change', filterProducts);
     document.querySelectorAll('[data-product-filters] [data-category]').forEach(function (button) {
       button.addEventListener('click', function () {
         category = button.dataset.category;
