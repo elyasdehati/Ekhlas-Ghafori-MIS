@@ -114,16 +114,19 @@ class AccountPosting
 
     public function recordDue(Due $due, ?int $paymentAccountId): void
     {
+        $cash = $this->paymentAccount($paymentAccountId);
+        $this->assertFunds($cash, $due->currency, (string) $due->amount);
         $receivable = $this->controlAccount('receivables');
-        $this->post($receivable, 'in', 'adjustment', (string) $due->amount, $due->currency, 'due_receivable', $due->id, now(), 'قرض متفرقه: '.$due->title);
-        $paid = (string) $due->amount_paid;
-        if ($paid !== '0.00') {
-            $cash = $this->paymentAccount($paymentAccountId);
-            $this->post($cash, 'in', 'adjustment', $paid, $due->currency, 'due_payment_cash', $due->id, now(), 'دریافت هنگام ثبت قرض: '.$due->title);
-            $this->post($receivable, 'out', 'adjustment', $this->minDecimal($paid, (string) $due->amount), $due->currency, 'due_payment_receivable', $due->id, now(), 'کاهش قرض: '.$due->title);
-        }
+        $this->post($cash, 'out', 'adjustment', (string) $due->amount, $due->currency, 'due_loan_cash', $due->id, $due->loan_date, 'پرداخت قرض متفرقه: '.$due->title);
+        $this->post($receivable, 'in', 'adjustment', (string) $due->amount, $due->currency, 'due_receivable', $due->id, $due->loan_date, 'قرض متفرقه: '.$due->title);
         $due->financially_posted = true;
         $due->save();
+    }
+
+    public function reverseDueLoan(Due $due): void
+    {
+        $account = Account::query()->where('account_id', $due->payment_account_id)->firstOrFail();
+        $this->post($account, 'in', 'adjustment', (string) $due->amount, $due->currency, 'due_loan_reversal', $due->id, now(), 'برگشت قرض متفرقه: '.$due->title);
     }
 
     public function collectDuePayment(Due $due, int $paymentAccountId, string $amount, string $date): void

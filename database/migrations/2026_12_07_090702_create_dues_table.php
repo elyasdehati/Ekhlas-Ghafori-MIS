@@ -18,12 +18,13 @@ return new class extends Migration
             $table->string('debtor_name');
             $table->enum('currency', ['USD', 'AFN'])->default('USD');
             $table->decimal('amount', 18, 2);
+            $table->unsignedBigInteger('payment_account_id');
             $table->decimal('amount_paid', 18, 2)->default(0);
             $table->decimal('due_amount', 18, 2);
-            $table->date('due_date')->nullable();
+            $table->date('loan_date');
             $table->text('note')->nullable();
             $table->timestamps();
-            $table->index(['due_type', 'due_date']);
+            $table->index(['due_type', 'loan_date']);
             $table->index(['debtor_name', 'currency']);
         });
     }

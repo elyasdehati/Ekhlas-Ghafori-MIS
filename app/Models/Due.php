@@ -12,7 +12,7 @@ class Due extends Model
         'amount' => 'decimal:2',
         'amount_paid' => 'decimal:2',
         'due_amount' => 'decimal:2',
-        'due_date' => 'date',
+        'loan_date' => 'date',
         'financially_posted' => 'boolean',
     ];
 }
