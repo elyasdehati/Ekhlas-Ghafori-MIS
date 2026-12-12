@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\PurchaseItem;
 use App\Models\Sale;
 use App\Models\SaleItem;
+use App\Models\SaleReturn;
 use App\Models\Stock;
 use App\Models\Warehouse;
 use App\Services\AccountPosting;
@@ -73,11 +74,14 @@ class SaleController extends Controller
                 ->when($period['from_date'] ?? null, fn ($builder, $date) => $builder->whereDate($column, '>=', $date))
                 ->when($period['to_date'] ?? null, fn ($builder, $date) => $builder->whereDate($column, '<=', $date));
         };
+        $returnedByItem = DB::table('sale_return_items')->select('sale_item_id')
+            ->selectRaw('SUM(quantity) AS returned_quantity, SUM(amount) AS returned_amount, SUM(cost_amount) AS returned_cost')->groupBy('sale_item_id');
         $soldProducts = $applyPeriod(DB::table('sale_items as si')
             ->join('sales as s', 's.sale_id', '=', 'si.sale_id')
             ->join('products as p', 'p.product_id', '=', 'si.product_id')
+            ->leftJoinSub($returnedByItem, 'returns', 'returns.sale_item_id', '=', 'si.sale_item_id')
             ->where('s.sale_type', 'CUSTOMER'), 's.sale_date')
-            ->selectRaw("p.product_id, p.name, s.currency, SUM(si.quantity) AS quantity, SUM(ROUND(si.quantity * si.unit_price, 2)) AS sales_total, SUM(si.cost_amount) AS purchase_total")
+            ->selectRaw("p.product_id, p.name, s.currency, SUM(GREATEST(si.quantity - COALESCE(returns.returned_quantity, 0), 0)) AS quantity, SUM(GREATEST(ROUND(si.quantity * si.unit_price, 2) - COALESCE(returns.returned_amount, 0), 0)) AS sales_total, SUM(GREATEST(si.cost_amount - COALESCE(returns.returned_cost, 0), 0)) AS purchase_total")
             ->groupBy('p.product_id', 'p.name', 's.currency')->orderBy('p.name')->get();
         $receivedByCustomer = $applyPeriod(DB::table('sales as s')->join('customers as c', 'c.customer_id', '=', 's.customer_id')
             ->where('s.sale_type', 'CUSTOMER'), 's.sale_date')
@@ -85,20 +89,34 @@ class SaleController extends Controller
             ->groupBy('c.customer_id', 'c.name', 's.currency')->havingRaw('SUM(s.amount_paid) > 0')->orderBy('c.name')->get();
         $itemTotalsBySale = DB::table('sale_items')->select('sale_id')
             ->selectRaw('SUM(ROUND(quantity * unit_price, 2)) AS sale_total')->groupBy('sale_id');
+        $returnsBySale = DB::table('sale_returns')->select('sale_id')->selectRaw('SUM(return_amount) AS returned_total')->groupBy('sale_id');
         $dueByCustomer = $applyPeriod(DB::table('sales as s')
             ->leftJoinSub($itemTotalsBySale, 'item_totals', 'item_totals.sale_id', '=', 's.sale_id')
+            ->leftJoinSub($returnsBySale, 'return_totals', 'return_totals.sale_id', '=', 's.sale_id')
             ->join('customers as c', 'c.customer_id', '=', 's.customer_id')
             ->where('s.sale_type', 'CUSTOMER'), 's.sale_date')
-            ->whereRaw('COALESCE(item_totals.sale_total, 0) > s.amount_paid')
-            ->selectRaw('c.customer_id, c.name, s.currency, COUNT(*) AS sales_count, SUM(COALESCE(item_totals.sale_total, 0) - s.amount_paid) AS due_total')
+            ->whereRaw('GREATEST(COALESCE(item_totals.sale_total, 0) - COALESCE(return_totals.returned_total, 0) - s.amount_paid, 0) > 0')
+            ->selectRaw('c.customer_id, c.name, s.currency, COUNT(*) AS sales_count, SUM(GREATEST(COALESCE(item_totals.sale_total, 0) - COALESCE(return_totals.returned_total, 0) - s.amount_paid, 0)) AS due_total')
             ->groupBy('c.customer_id', 'c.name', 's.currency')->orderBy('c.name')->get();
         $sales = $sales->paginate($perPage)->withQueryString();
         $sales->getCollection()->each(fn (Sale $sale) => $this->decorateSaleFinancials($sale));
+        $saleReturns = SaleReturn::query()->with(['sale.customer', 'items.saleItem.product'])
+            ->whereHas('sale', fn ($query) => $query->where('sale_type', 'CUSTOMER'))
+            ->when($search !== '', fn ($query) => $query->where(fn ($q) => $q
+                ->where('return_id', 'like', "%{$search}%")
+                ->orWhere('sale_id', 'like', "%{$search}%")
+                ->orWhereHas('sale.customer', fn ($customer) => $customer->where('name', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%"))))
+            ->when($filters['currency'] ?? null, fn ($query, $currency) => $query->where('currency', $currency));
+        DatePeriodFilter::apply($saleReturns, $request, 'return_date');
+        $saleReturns = $saleReturns->orderByDesc('return_date')->orderByDesc('return_id')
+            ->paginate($perPage, ['*'], 'returns_page')->withQueryString();
         $saleFormProducts = Product::where('status', 'active')->orderBy('name')->get();
         $mainBranch = Branch::where('is_main', true)->first();
 
         return view('user.backend.sale.index', [
             'sales' => $sales,
+            'saleReturns' => $saleReturns,
             'perPage' => $perPage,
             'search' => $search,
             'filters' => $filters,
@@ -284,26 +302,49 @@ class SaleController extends Controller
     public function ShowSale(Request $request, int $saleId)
     {
         $perPage = TablePagination::perPage($request);
-        $sale = Sale::with(['customer', 'sellerBranch', 'sellerWarehouse', 'buyerBranch', 'items'])
+        $sale = Sale::with(['customer', 'sellerBranch', 'sellerWarehouse', 'buyerBranch', 'items.product', 'saleReturns.items.saleItem.product', 'saleReturns.account'])
             ->findOrFail($saleId);
-        $totals = $sale->items()->selectRaw(
-            'COALESCE(SUM(ROUND(quantity * unit_price, 2)), 0) AS revenue_total, COALESCE(SUM(cost_amount), 0) AS cost_total, COALESCE(SUM(quantity), 0) AS quantity_total'
-        )->first();
-        $revenue = $this->toScaledInteger((string) $totals->revenue_total, 2);
-        $cost = $this->toScaledInteger((string) $totals->cost_total, 2);
+        [$revenue, $cost] = $this->calculateSaleItemTotals($sale);
         $paid = $this->toScaledInteger((string) $sale->amount_paid, 2);
+        $returnedQuantities = DB::table('sale_return_items as sri')
+            ->join('sale_returns as sr', 'sr.return_id', '=', 'sri.return_id')
+            ->where('sr.sale_id', $sale->sale_id)
+            ->select('sri.sale_item_id')->selectRaw('SUM(sri.quantity) AS returned_quantity')
+            ->groupBy('sri.sale_item_id')->pluck('returned_quantity', 'sale_item_id');
+        $remainingQuantity = '0';
+        foreach ($sale->items as $saleItem) {
+            $soldScaled = $this->toScaledInteger((string) $saleItem->quantity, 3);
+            $returnedScaled = $this->toScaledInteger((string) ($returnedQuantities[$saleItem->sale_item_id] ?? '0'), 3);
+            $remaining = $this->bigSubtract($soldScaled, $returnedScaled);
+            $saleItem->setAttribute('display_returned_quantity', $this->formatScaled($returnedScaled, 3));
+            $saleItem->setAttribute('display_returnable_quantity', $this->formatScaled($remaining, 3));
+            $remainingQuantity = $this->bigAdd($remainingQuantity, $remaining);
+        }
         $sale->setAttribute('display_total_amount', $this->formatMinor($revenue));
         $sale->setAttribute('display_total_cost', $this->formatMinor($cost));
-        $sale->setAttribute('display_total_quantity', (string) $totals->quantity_total);
+        $sale->setAttribute('display_total_quantity', $this->formatScaled($remainingQuantity, 3));
         $sale->setAttribute('display_amount_paid', $this->formatMinor($paid));
         $sale->setAttribute('display_due_amount', $this->formatMinor($this->bigCompare($paid, $revenue) >= 0 ? '0' : $this->bigSubtract($revenue, $paid)));
         $sale->setAttribute('display_profit_loss', $this->formatSignedMinor($this->signedDifference($revenue, $cost)));
         $sale->setAttribute('display_paid_profit_loss', $this->formatSignedMinor($this->signedDifference($paid, $cost)));
         $items = $sale->items()->with('product')->paginate($perPage)->withQueryString();
         foreach ($items as $item) {
+            $returnedScaled = $this->toScaledInteger((string) ($returnedQuantities[$item->sale_item_id] ?? '0'), 3);
+            $item->setAttribute('display_returned_quantity', $this->formatScaled($returnedScaled, 3));
+            $item->setAttribute('display_returnable_quantity', $this->formatScaled($this->bigSubtract($this->toScaledInteger((string) $item->quantity, 3), $returnedScaled), 3));
+        }
+        foreach ($items as $item) {
             $quantity = $this->toScaledInteger((string) $item->quantity, 3);
-            $lineRevenue = $this->lineAmountMinor($quantity, $this->toScaledInteger((string) $item->unit_price, 4));
-            $lineCost = $this->toScaledInteger((string) $item->cost_amount, 2);
+            $returned = DB::table('sale_return_items as sri')
+                ->join('sale_returns as sr', 'sr.return_id', '=', 'sri.return_id')
+                ->where('sr.sale_id', $sale->sale_id)->where('sri.sale_item_id', $item->sale_item_id)
+                ->selectRaw('COALESCE(SUM(sri.amount), 0) AS amount, COALESCE(SUM(sri.cost_amount), 0) AS cost_amount')
+                ->first();
+            $lineRevenue = $this->bigSubtract(
+                $this->lineAmountMinor($quantity, $this->toScaledInteger((string) $item->unit_price, 4)),
+                $this->toScaledInteger((string) $returned->amount, 2)
+            );
+            $lineCost = $this->bigSubtract($this->toScaledInteger((string) $item->cost_amount, 2), $this->toScaledInteger((string) $returned->cost_amount, 2));
             $allocatedPaid = $revenue === '0' ? '0' : $this->divideRounded($this->bigMultiply($lineRevenue, $paid), $revenue);
             $item->setAttribute('display_total_price', $this->formatMinor($lineRevenue));
             $item->setAttribute('display_allocated_paid', $this->formatMinor($allocatedPaid));
@@ -368,6 +409,7 @@ class SaleController extends Controller
             if ($sale->sale_type !== 'CUSTOMER' || $sale->stock_transfer_id) {
                 throw ValidationException::withMessages(['sale' => 'فقط فروش مستقیم به مشتری از این صفحه قابل ویرایش است.']);
             }
+            if ($sale->saleReturns()->exists()) throw ValidationException::withMessages(['sale' => 'فروش دارای سابقهٔ برگشت است و برای حفظ تاریخچه قابل ویرایش نیست.']);
             if ($sale->financially_posted && $saleData['currency'] !== $sale->currency) throw ValidationException::withMessages(['currency' => 'ارز فروش پس از ثبت مالی قابل تغییر نیست.']);
             $oldPaid = $this->toScaledInteger((string) $sale->amount_paid, 2);
             $legacyPaid = $oldPaid;
@@ -480,6 +522,7 @@ class SaleController extends Controller
             if ($sale->sale_type !== 'CUSTOMER' || $sale->stock_transfer_id) {
                 throw ValidationException::withMessages(['sale' => 'از این صفحه فقط می‌توان فروش مستقیم به مشتری را حذف کرد.']);
             }
+            if ($sale->saleReturns()->exists()) throw ValidationException::withMessages(['sale' => 'فروش دارای سابقهٔ برگشت است و برای حفظ تاریخچه حذف نمی‌شود.']);
             if ((float) $sale->amount_paid > 0) throw ValidationException::withMessages(['sale' => 'فروش دارای دریافت ثبت‌شده را حذف نکنید؛ سابقهٔ مالی باید حفظ شود.']);
             $locationType = $sale->branch_id ? 'branch' : 'warehouse';
             $locationId = (int) ($sale->branch_id ?: $sale->warehouse_id);
@@ -507,6 +550,194 @@ class SaleController extends Controller
         }, 3);
 
         return redirect()->route('all.sales')->with('success', 'فروش حذف و موجودی آن به موقعیت فروشنده بازگردانده شد.');
+    }
+
+    public function ReturnSale(Request $request, int $saleId)
+    {
+        $data = $request->validate([
+            'request_token' => ['required', 'uuid'],
+            'return_date' => ['required', 'date'],
+            'payment_account_id' => ['nullable', 'integer', Rule::exists('accounts', 'account_id')],
+            'note' => ['nullable', 'string', 'max:5000'],
+            'items' => ['required', 'array', 'min:1', 'max:100'],
+            'items.*.sale_item_id' => ['required', 'integer', 'distinct', Rule::exists('sale_items', 'sale_item_id')],
+            'items.*.quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,14})(?:\.\d{1,3})?$/', 'gte:0'],
+        ], [
+            'items.required' => 'برای برگشت، مقدار حداقل یک قلم را وارد کنید.',
+            'return_date.required' => 'تاریخ برگشت را وارد کنید.',
+        ]);
+
+        try {
+            $duplicate = DB::transaction(function () use ($data, $saleId, $request) {
+                if (SaleReturn::where('request_token', $data['request_token'])->exists()) return true;
+
+                $sale = Sale::query()->lockForUpdate()->findOrFail($saleId);
+                if (! in_array($sale->sale_type, ['CUSTOMER', 'BRANCH'], true)) {
+                    throw ValidationException::withMessages(['sale' => 'برگشت برای این نوع فروش قابل ثبت نیست.']);
+                }
+                $sellerType = $sale->branch_id ? 'branch' : 'warehouse';
+                $sellerId = (int) ($sale->branch_id ?: $sale->warehouse_id);
+                if (! $sellerId || ($sale->sale_type === 'BRANCH' && ! $sale->buyer_branch_id)) {
+                    throw ValidationException::withMessages(['sale' => 'موقعیت فروشنده یا خریدار شعبه‌ای پیدا نشد؛ برگشت امن نیست.']);
+                }
+
+                $saleItems = $sale->items()->orderBy('sale_item_id')->lockForUpdate()->get()->keyBy('sale_item_id');
+                $selected = [];
+                foreach ($data['items'] as $input) {
+                    $quantity = $this->toScaledInteger($input['quantity'], 3);
+                    if ($quantity === '0') continue;
+                    $itemId = (int) $input['sale_item_id'];
+                    if (! $saleItems->has($itemId)) {
+                        throw ValidationException::withMessages(['items' => 'یکی از اقلام انتخاب‌شده متعلق به این فروش نیست.']);
+                    }
+                    $selected[$itemId] = $quantity;
+                }
+                if ($selected === []) {
+                    throw ValidationException::withMessages(['items' => 'مقدار حداقل یک قلم باید بیشتر از صفر باشد.']);
+                }
+
+                $productIds = $saleItems->only(array_keys($selected))->pluck('product_id')->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+                $lockedProducts = Product::query()->whereIn('product_id', $productIds)->orderBy('product_id')->lockForUpdate()->pluck('product_id')->map(fn ($id) => (int) $id)->all();
+                if ($lockedProducts !== $productIds) {
+                    throw ValidationException::withMessages(['items' => 'محصول یکی از اقلام دیگر در دسترس نیست.']);
+                }
+
+                $returnLines = [];
+                $quantityByProduct = [];
+                $returnAmount = '0';
+                $returnCost = '0';
+                foreach ($selected as $itemId => $quantity) {
+                    /** @var SaleItem $saleItem */
+                    $saleItem = $saleItems->get($itemId);
+                    $prior = DB::table('sale_return_items as sri')
+                        ->join('sale_returns as sr', 'sr.return_id', '=', 'sri.return_id')
+                        ->where('sr.sale_id', $sale->sale_id)->where('sri.sale_item_id', $itemId)
+                        ->selectRaw('COALESCE(SUM(sri.quantity), 0) AS returned_quantity, COALESCE(SUM(sri.amount), 0) AS returned_amount, COALESCE(SUM(sri.cost_amount), 0) AS returned_cost')
+                        ->first();
+                    $soldQuantity = $this->toScaledInteger((string) $saleItem->quantity, 3);
+                    $priorQuantity = $this->toScaledInteger((string) $prior->returned_quantity, 3);
+                    $remainingQuantity = $this->bigSubtract($soldQuantity, $priorQuantity);
+                    if ($this->bigCompare($quantity, $remainingQuantity) > 0) {
+                        throw ValidationException::withMessages(['items' => 'مقدار برگشت از مقدار باقی‌ماندهٔ این قلم بیشتر است.']);
+                    }
+
+                    $originalAmount = $this->lineAmountMinor($soldQuantity, $this->toScaledInteger((string) $saleItem->unit_price, 4));
+                    $remainingAmount = $this->bigSubtract($originalAmount, $this->toScaledInteger((string) $prior->returned_amount, 2));
+                    $lineAmount = $this->bigCompare($quantity, $remainingQuantity) === 0
+                        ? $remainingAmount
+                        : $this->lineAmountMinor($quantity, $this->toScaledInteger((string) $saleItem->unit_price, 4));
+                    if ($this->bigCompare($lineAmount, $remainingAmount) > 0) $lineAmount = $remainingAmount;
+
+                    $originalCost = $this->toScaledInteger((string) $saleItem->cost_amount, 2);
+                    $remainingCost = $this->bigSubtract($originalCost, $this->toScaledInteger((string) $prior->returned_cost, 2));
+                    $lineCost = $this->bigCompare($quantity, $remainingQuantity) === 0
+                        ? $remainingCost
+                        : $this->divideRounded($this->bigMultiply($remainingCost, $quantity), $remainingQuantity);
+
+                    $returnLines[] = [
+                        'sale_item' => $saleItem,
+                        'quantity' => $quantity,
+                        'amount' => $lineAmount,
+                        'cost_amount' => $lineCost,
+                    ];
+                    $productId = (int) $saleItem->product_id;
+                    $quantityByProduct[$productId] = $this->bigAdd($quantityByProduct[$productId] ?? '0', $quantity);
+                    $returnAmount = $this->bigAdd($returnAmount, $lineAmount);
+                    $returnCost = $this->bigAdd($returnCost, $lineCost);
+                }
+                ksort($quantityByProduct, SORT_NUMERIC);
+
+                $stockChanges = [];
+                foreach ($quantityByProduct as $productId => $quantity) {
+                    $sellerStock = $this->stockAt($productId, $sellerType, $sellerId, true);
+                    $sellerCurrent = $sellerStock ? $this->toScaledInteger((string) $sellerStock->quantity, 3) : '0';
+                    $sellerNew = $this->bigAdd($sellerCurrent, $quantity);
+                    $this->assertQuantityFits($sellerNew);
+
+                    $buyerStock = null;
+                    $buyerNew = null;
+                    if ($sale->sale_type === 'BRANCH') {
+                        $buyerStock = $this->stockAt($productId, 'branch', (int) $sale->buyer_branch_id, true);
+                        if (! $buyerStock || $this->bigCompare($this->toScaledInteger((string) $buyerStock->quantity, 3), $quantity) < 0) {
+                            throw ValidationException::withMessages(['items' => 'موجودی شعبهٔ خریدار برای برگشت کافی نیست.']);
+                        }
+                        $buyerNew = $this->bigSubtract($this->toScaledInteger((string) $buyerStock->quantity, 3), $quantity);
+                    }
+                    $stockChanges[$productId] = [$sellerStock, $sellerNew, $buyerStock, $buyerNew];
+                }
+
+                [$currentTotal, $currentCost] = $this->calculateSaleItemTotals($sale);
+                $paid = $this->toScaledInteger((string) $sale->amount_paid, 2);
+                $currentDue = $this->bigCompare($currentTotal, $paid) > 0 ? $this->bigSubtract($currentTotal, $paid) : '0';
+                $dueReduction = $this->bigCompare($returnAmount, $currentDue) < 0 ? $returnAmount : $currentDue;
+                $refundAmount = $this->bigSubtract($returnAmount, $dueReduction);
+                $netTotal = $this->bigSubtract($currentTotal, $returnAmount);
+                $netCost = $this->bigSubtract($currentCost, $returnCost);
+                $netPaid = $this->bigSubtract($paid, $refundAmount);
+                $netDue = $this->bigCompare($netTotal, $netPaid) > 0 ? $this->bigSubtract($netTotal, $netPaid) : '0';
+
+                $posting = app(AccountPosting::class);
+                if ($refundAmount !== '0' && ! $posting->validMainPaymentAccount($data['payment_account_id'] ?? null)) {
+                    throw ValidationException::withMessages(['payment_account_id' => 'برای بازپرداخت، حساب نقد یا بانک فعال فروشگاه اصلی را انتخاب کنید.']);
+                }
+                $sale->total_amount = $this->formatMinor($currentTotal);
+                $sale->total_cost = $this->formatMinor($currentCost);
+                $sale->due_amount = $this->formatMinor($currentDue);
+                if (! $sale->financially_posted) $posting->initializeLegacySaleReceivable($sale);
+
+                $return = SaleReturn::create([
+                    'sale_id' => $sale->sale_id,
+                    'account_id' => $refundAmount === '0' ? null : (int) $data['payment_account_id'],
+                    'request_token' => $data['request_token'],
+                    'return_date' => $data['return_date'],
+                    'currency' => $sale->currency,
+                    'return_amount' => $this->formatMinor($returnAmount),
+                    'cost_amount' => $this->formatMinor($returnCost),
+                    'due_reduction' => $this->formatMinor($dueReduction),
+                    'refund_amount' => $this->formatMinor($refundAmount),
+                    'note' => $data['note'] ?? null,
+                    'created_by' => $request->user()?->id,
+                ]);
+
+                foreach ($returnLines as $line) {
+                    $return->items()->create([
+                        'sale_item_id' => $line['sale_item']->sale_item_id,
+                        'quantity' => $this->formatScaled($line['quantity'], 3),
+                        'amount' => $this->formatMinor($line['amount']),
+                        'cost_amount' => $this->formatMinor($line['cost_amount']),
+                    ]);
+                }
+
+                foreach ($stockChanges as $productId => [$sellerStock, $sellerNew, $buyerStock, $buyerNew]) {
+                    $sellerStock ??= $this->createStock((int) $productId, $sellerType, $sellerId);
+                    $sellerStock->quantity = $this->formatScaled($sellerNew, 3);
+                    $sellerStock->save();
+                    if ($buyerStock) {
+                        $buyerStock->quantity = $this->formatScaled($buyerNew, 3);
+                        $buyerStock->save();
+                    }
+                }
+
+                $sale->update([
+                    'total_amount' => $this->formatMinor($netTotal),
+                    'total_cost' => $this->formatMinor($netCost),
+                    'amount_paid' => $this->formatMinor($netPaid),
+                    'due_amount' => $this->formatMinor($netDue),
+                    'profit_loss' => $this->formatSignedMinor($this->signedDifference($netTotal, $netCost)),
+                ]);
+                $return->load('sale');
+                $posting->recordSaleReturn($sale, $return);
+
+                return false;
+            }, 3);
+        } catch (QueryException $exception) {
+            if (SaleReturn::where('request_token', $data['request_token'])->exists()) {
+                return redirect()->route('sales.show', $saleId)->with('success', 'این برگشت قبلاً ثبت شده بود.');
+            }
+            throw $exception;
+        }
+
+        return redirect()->route('sales.show', $saleId)->with('success', $duplicate ? 'این برگشت قبلاً ثبت شده بود.' : 'برگشت فروش، موجودی و حساب‌ها با موفقیت به‌روز شد.');
     }
 
     /** Create the financial sale record for an already-applied stock transfer. */
@@ -743,10 +974,16 @@ class SaleController extends Controller
     {
         $total = '0';
         $cost = '0';
+        $returned = DB::table('sale_return_items as sri')->join('sale_returns as sr', 'sr.return_id', '=', 'sri.return_id')
+            ->where('sr.sale_id', $sale->sale_id)->select('sri.sale_item_id')
+            ->selectRaw('SUM(sri.amount) AS amount, SUM(sri.cost_amount) AS cost_amount')->groupBy('sri.sale_item_id')->get()->keyBy('sale_item_id');
         foreach ($sale->items as $item) {
             $quantity = $this->toScaledInteger($item->quantity, 3);
-            $lineTotal = $this->lineAmountMinor($quantity, $this->toScaledInteger($item->unit_price, 4));
-            $lineCost = $this->toScaledInteger((string) $item->cost_amount, 2);
+            $grossTotal = $this->lineAmountMinor($quantity, $this->toScaledInteger($item->unit_price, 4));
+            $grossCost = $this->toScaledInteger((string) $item->cost_amount, 2);
+            $return = $returned->get($item->sale_item_id);
+            $lineTotal = $this->bigSubtract($grossTotal, $this->toScaledInteger((string) ($return->amount ?? '0'), 2));
+            $lineCost = $this->bigSubtract($grossCost, $this->toScaledInteger((string) ($return->cost_amount ?? '0'), 2));
             $total = $this->bigAdd($total, $lineTotal);
             $cost = $this->bigAdd($cost, $lineCost);
             $item->setAttribute('display_total_price', $this->formatMinor($lineTotal));

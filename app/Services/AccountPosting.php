@@ -9,6 +9,7 @@ use App\Models\Due;
 use App\Models\Expense;
 use App\Models\Purchase;
 use App\Models\Sale;
+use App\Models\SaleReturn;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -103,6 +104,23 @@ class AccountPosting
     public function adjustSaleReceivable(Sale $sale, string $oldDue, string $newDue, string $date): void
     {
         $this->adjustControlBalance('receivables', $oldDue, $newDue, $sale->currency, 'sale_edit_adjustment', $sale->sale_id, $date, 'تعدیل ماندهٔ فروش #'.$sale->sale_id);
+    }
+
+    /** Reduce a sale receivable and issue any overpaid portion as a cash refund. */
+    public function recordSaleReturn(Sale $sale, SaleReturn $return): void
+    {
+        $receivable = $this->controlAccount('receivables');
+        $this->post($receivable, 'out', 'adjustment', (string) $return->return_amount, $sale->currency,
+            'sale_return_receivable', $return->return_id, $return->return_date, 'برگشت فروش #'.$sale->sale_id);
+
+        if ((string) $return->refund_amount !== '0.00') {
+            $cash = $this->paymentAccount($return->account_id ? (int) $return->account_id : null);
+            $this->assertFunds($cash, $sale->currency, (string) $return->refund_amount);
+            $this->post($cash, 'out', 'adjustment', (string) $return->refund_amount, $sale->currency,
+                'sale_return_cash', $return->return_id, $return->return_date, 'بازپرداخت برگشت فروش #'.$sale->sale_id);
+            $this->post($receivable, 'in', 'adjustment', (string) $return->refund_amount, $sale->currency,
+                'sale_return_refund_receivable', $return->return_id, $return->return_date, 'تسویهٔ بازپرداخت فروش #'.$sale->sale_id);
+        }
     }
 
     /** Read this sale's actual receivable balance from its ledger postings. */

@@ -105,6 +105,7 @@ Route::middleware('auth')->group(function () {
         Route::delete('/all/sales/{saleId}', 'DeleteSale')->name('sales.destroy');
         Route::get('/all/sales/{saleId}', 'ShowSale')->name('sales.show');
         Route::post('/all/sales/{saleId}/payment', 'RecordPayment')->name('sales.payments.store');
+        Route::post('/all/sales/{saleId}/returns', 'ReturnSale')->name('sales.returns.store');
     });
 
     // Due Controller

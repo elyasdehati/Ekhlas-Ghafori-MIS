@@ -23,10 +23,13 @@ class Sale extends Model
         'sale_date' => 'datetime',
     ];
 
-    /** SQL expression matching the per-line, two-decimal total used in sale displays. */
+    /** Net sale revenue after subtracting line returns, rounded using the line sale display rule. */
     public static function calculatedTotalSql(string $saleAlias = 'sales'): string
     {
-        return "(SELECT COALESCE(SUM(ROUND(sale_items.quantity * sale_items.unit_price, 2)), 0) FROM sale_items WHERE sale_items.sale_id = {$saleAlias}.sale_id)";
+        $gross = "(SELECT COALESCE(SUM(ROUND(sale_items.quantity * sale_items.unit_price, 2)), 0) FROM sale_items WHERE sale_items.sale_id = {$saleAlias}.sale_id)";
+        $returned = "(SELECT COALESCE(SUM(sale_returns.return_amount), 0) FROM sale_returns WHERE sale_returns.sale_id = {$saleAlias}.sale_id)";
+
+        return "CASE WHEN {$gross} > {$returned} THEN {$gross} - {$returned} ELSE 0 END";
     }
 
     /** Remaining balance is total minus payments, floored at zero for outstanding-dues queries. */
@@ -65,5 +68,10 @@ class Sale extends Model
     public function items(): HasMany
     {
         return $this->hasMany(SaleItem::class, 'sale_id', 'sale_id');
+    }
+
+    public function saleReturns(): HasMany
+    {
+        return $this->hasMany(SaleReturn::class, 'sale_id', 'sale_id')->orderBy('return_date')->orderBy('return_id');
     }
 }

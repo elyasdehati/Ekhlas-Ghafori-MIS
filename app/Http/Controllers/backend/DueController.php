@@ -119,10 +119,12 @@ class DueController extends Controller
         $itemTotals = DB::table('sale_items')->select('sale_id')
             ->selectRaw('SUM(ROUND(quantity * unit_price, 2)) AS item_total')
             ->groupBy('sale_id');
+        $returnTotals = DB::table('sale_returns')->select('sale_id')->selectRaw('SUM(return_amount) AS returned_total')->groupBy('sale_id');
 
         return DB::query()->fromSub($filteredSales, 'filtered_sales')
             ->leftJoinSub($itemTotals, 'item_totals', 'item_totals.sale_id', '=', 'filtered_sales.sale_id')
-            ->selectRaw('filtered_sales.currency, COUNT(*) AS records_count, COALESCE(SUM(COALESCE(item_totals.item_total, 0)), 0) AS total_amount, COALESCE(SUM(filtered_sales.amount_paid), 0) AS amount_paid, COALESCE(SUM(CASE WHEN COALESCE(item_totals.item_total, 0) > filtered_sales.amount_paid THEN COALESCE(item_totals.item_total, 0) - filtered_sales.amount_paid ELSE 0 END), 0) AS due_amount')
+            ->leftJoinSub($returnTotals, 'return_totals', 'return_totals.sale_id', '=', 'filtered_sales.sale_id')
+            ->selectRaw('filtered_sales.currency, COUNT(*) AS records_count, COALESCE(SUM(GREATEST(COALESCE(item_totals.item_total, 0) - COALESCE(return_totals.returned_total, 0), 0)), 0) AS total_amount, COALESCE(SUM(filtered_sales.amount_paid), 0) AS amount_paid, COALESCE(SUM(GREATEST(COALESCE(item_totals.item_total, 0) - COALESCE(return_totals.returned_total, 0) - filtered_sales.amount_paid, 0)), 0) AS due_amount')
             ->groupBy('filtered_sales.currency')->get()->keyBy('currency');
     }
 
