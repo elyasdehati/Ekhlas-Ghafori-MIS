@@ -13,6 +13,8 @@ use Illuminate\Validation\ValidationException;
 
 class ExpenseController extends Controller
 {
+    private const EXPENSE_CATEGORIES = ['بل برق', 'بل وای فای', 'کرایه دوکان', 'پول غذای کارمندان', 'مصارف دوکان', 'بقیه'];
+
     public function AllExpenses(Request $request)
     {
         $perPage = TablePagination::perPage($request);
@@ -40,12 +42,13 @@ class ExpenseController extends Controller
             'totalUsd' => Expense::where('currency', 'USD')->sum('amount'),
             'totalAfn' => Expense::where('currency', 'AFN')->sum('amount'),
             'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
+            'expenseCategories' => self::EXPENSE_CATEGORIES,
         ]);
     }
 
     public function CreateExpense()
     {
-        return view('user.backend.expense.form', ['expense' => null, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts()]);
+        return view('user.backend.expense.form', ['expense' => null, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(), 'expenseCategories' => self::EXPENSE_CATEGORIES]);
     }
 
     public function StoreExpense(Request $request)
@@ -67,7 +70,7 @@ class ExpenseController extends Controller
     {
         $expense = Expense::findOrFail($expenseId);
 
-        return view('user.backend.expense.form', ['expense' => $expense, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts()]);
+        return view('user.backend.expense.form', ['expense' => $expense, 'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(), 'expenseCategories' => self::EXPENSE_CATEGORIES]);
     }
 
     public function UpdateExpense(Request $request, int $expenseId)
@@ -75,7 +78,7 @@ class ExpenseController extends Controller
         $data = $this->validatedExpense($request);
         DB::transaction(function () use ($expenseId, $data) { $expense = Expense::whereKey($expenseId)->lockForUpdate()->firstOrFail(); if ($expense->financially_posted) app(AccountPosting::class)->reverseExpense($expense); $expense->update($data); app(AccountPosting::class)->recordExpense($expense, (int)$data['account_id']); $expense->update(['financially_posted' => true]); });
 
-        return redirect()->route('expenses.show', $expenseId)->with('success', 'اطلاعات مصرف به‌روز شد.');
+        return redirect()->route('all.expenses')->with('success', 'اطلاعات مصرف به‌روز شد.');
     }
 
     public function DeleteExpense(int $expenseId)
@@ -89,7 +92,7 @@ class ExpenseController extends Controller
     {
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
-            'category' => ['nullable', 'string', 'max:100'],
+            'category' => ['nullable', Rule::in(self::EXPENSE_CATEGORIES)],
             'amount' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/', 'gt:0'],
             'currency' => ['required', Rule::in(['USD', 'AFN'])],
             'account_id' => ['required', 'integer', Rule::exists('accounts', 'account_id')],
