@@ -466,7 +466,7 @@
     var breadcrumb = qs("[data-breadcrumb-current]");
     if (pageTitle) pageTitle.textContent = title;
     if (breadcrumb) breadcrumb.textContent = title;
-    document.title = title + " · مدیریت بازاریو";
+    document.title = title + " · مدیریت اخلاص غفوری";
     var nextHash = isCustomers ? "#customers" : "";
     if (window.location.hash !== nextHash) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search + nextHash);

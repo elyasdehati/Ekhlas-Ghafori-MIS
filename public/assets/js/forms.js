@@ -178,7 +178,7 @@
       var introSubtitle = document.querySelector("[data-forms-subtitle]");
       if (introTitle) introTitle.textContent = "ویرایش محصول";
       if (introSubtitle) introSubtitle.textContent = "جزئیات زیر را به‌روز کنید و تغییرات را ذخیره کنید.";
-      document.title = "ویرایش محصول · مدیریت بازاریو";
+      document.title = "ویرایش محصول · مدیریت اخلاص غفوری";
       document.querySelectorAll("[data-page-title]").forEach(function (el) { el.textContent = "ویرایش محصول"; });
       document.querySelectorAll("[data-breadcrumb-current]").forEach(function (el) { el.textContent = "ویرایش محصول"; });
     }

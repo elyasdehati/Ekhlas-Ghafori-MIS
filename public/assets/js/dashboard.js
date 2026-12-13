@@ -11,37 +11,20 @@
   var revenueChart = null;
   var categoryChart = null;
   var activePeriod = "month";
+  var chartPayload = {};
+  var chartDataElement = document.getElementById("dashboardChartData");
+  try { chartPayload = JSON.parse(chartDataElement ? chartDataElement.textContent : "{}"); } catch (e) { chartPayload = {}; }
+  var periods = chartPayload.periods || {};
+  var categoryData = chartPayload.categories || [];
+  var currencySelect = document.getElementById("dashboardCurrency");
+  var categoryColors = ["#6366f1", "#a855f7", "#10b981", "#f43f5e", "#f59e0b"];
   var faNumber = function (value) {
     return new Intl.NumberFormat("fa-IR").format(value);
   };
-  var usd = function (value) {
+  var money = function (value, currency) {
     return new Intl.NumberFormat("fa-IR", {
-      style: "currency", currency: "USD", maximumFractionDigits: 0
+      style: "currency", currency: currency || "USD", maximumFractionDigits: 0
     }).format(value);
-  };
-
-  var periods = {
-    week: {
-      labels: ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه"],
-      revenue: [8200, 9800, 7400, 11600, 9200, 13800, 12100],
-      profit: [2900, 3400, 2600, 4100, 3300, 4900, 4200]
-    },
-    month: {
-      labels: ["هفته اول", "هفته دوم", "هفته سوم", "هفته چهارم"],
-      revenue: [26800, 32400, 29100, 40130],
-      profit: [9200, 11400, 9800, 12380]
-    },
-    year: {
-      labels: ["حمل", "ثور", "جوزا", "سرطان", "اسد", "سنبله", "میزان", "عقرب", "قوس", "جدی", "دلو", "حوت"],
-      revenue: [9400, 10200, 9800, 11400, 10800, 12600, 11900, 13400, 12800, 14200, 15100, 16830],
-      profit: [3200, 3600, 3400, 3900, 3700, 4400, 4100, 4700, 4500, 5000, 5300, 5980]
-    }
-  };
-
-  var categoryData = {
-    labels: ["الکترونیک", "مد و پوشاک", "خانه و آشپزخانه", "زیبایی", "سایر"],
-    values: [38, 26, 18, 12, 6],
-    colors: ["#6366f1", "#a855f7", "#10b981", "#f43f5e", "#f59e0b"]
   };
 
   function themeColors() {
@@ -79,6 +62,9 @@
     profitFill.addColorStop(1, "rgba(16, 185, 129, 0)");
 
     var data = periods[activePeriod];
+    if (!data) return;
+    var currency = currencySelect ? currencySelect.value : "USD";
+    var values = data.values[currency] || { revenue: [], profit: [] };
 
     revenueChart = new Chart(ctx, {
       type: "line",
@@ -86,8 +72,8 @@
         labels: data.labels,
         datasets: [
           {
-            label: "درآمد",
-            data: data.revenue,
+            label: "فروش " + currency,
+            data: values.revenue,
             borderColor: "#6366f1",
             backgroundColor: revenueFill,
             fill: true,
@@ -100,8 +86,8 @@
             pointHoverBorderWidth: 3
           },
           {
-            label: "سود",
-            data: data.profit,
+            label: "سود ناخالص " + currency,
+            data: values.profit,
             borderColor: "#10b981",
             backgroundColor: profitFill,
             fill: true,
@@ -141,7 +127,7 @@
             bodyFont: { family: "Vazirmatn", size: 11, weight: "500" },
             callbacks: {
               label: function (context) {
-                return "  " + context.dataset.label + ": " + usd(context.parsed.y);
+                return "  " + context.dataset.label + ": " + money(context.parsed.y, currency);
               }
             }
           }
@@ -170,8 +156,8 @@
               font: { family: "Vazirmatn", size: 11, weight: "500" },
               maxTicksLimit: 5,
               callback: function (value) {
-                if (value >= 1000) return "$" + faNumber(value / 1000) + " هزار";
-                return "$" + faNumber(value);
+                if (value >= 1000) return faNumber(value / 1000) + " هزار " + currency;
+                return faNumber(value) + " " + currency;
               }
             }
           }
@@ -188,10 +174,10 @@
     categoryChart = new Chart(ctx, {
       type: "doughnut",
       data: {
-        labels: categoryData.labels,
+        labels: categoryData.map(function (category) { return category.name; }),
         datasets: [{
-          data: categoryData.values,
-          backgroundColor: categoryData.colors,
+          data: categoryData.map(function (category) { return category.quantity; }),
+          backgroundColor: categoryData.map(function (_, index) { return categoryColors[index % categoryColors.length]; }),
           borderColor: colors.surface,
           borderWidth: 4,
           hoverOffset: 6,
@@ -221,7 +207,7 @@
             bodyFont: { family: "Vazirmatn", size: 11, weight: "500" },
             callbacks: {
               label: function (context) {
-                return "  " + context.label + ": " + faNumber(context.parsed) + "٪";
+                return "  " + context.label + ": " + faNumber(context.parsed) + " قلم";
               }
             }
           }
@@ -247,12 +233,28 @@
       periodButtons.forEach(function (b) { b.classList.toggle("active", b === btn); });
       if (revenueChart) {
         var data = periods[period];
+        var currency = currencySelect ? currencySelect.value : "USD";
+        var values = data.values[currency] || { revenue: [], profit: [] };
         revenueChart.data.labels = data.labels;
-        revenueChart.data.datasets[0].data = data.revenue;
-        revenueChart.data.datasets[1].data = data.profit;
+        revenueChart.data.datasets[0].label = "فروش " + currency;
+        revenueChart.data.datasets[1].label = "سود ناخالص " + currency;
+        revenueChart.data.datasets[0].data = values.revenue;
+        revenueChart.data.datasets[1].data = values.profit;
         revenueChart.update();
       }
     });
+  });
+
+  if (currencySelect) currencySelect.addEventListener("change", function () {
+    if (!revenueChart) return;
+    var data = periods[activePeriod];
+    var currency = currencySelect.value;
+    var values = data.values[currency] || { revenue: [], profit: [] };
+    revenueChart.data.datasets[0].label = "فروش " + currency;
+    revenueChart.data.datasets[1].label = "سود ناخالص " + currency;
+    revenueChart.data.datasets[0].data = values.revenue;
+    revenueChart.data.datasets[1].data = values.profit;
+    revenueChart.update();
   });
 
   document.addEventListener("bazario:theme", renderCharts);

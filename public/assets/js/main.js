@@ -333,7 +333,7 @@
         '<div class="modal-content text-center">' +
           '<div class="modal-body p-4">' +
             '<span class="logout-ico"><i class="bi bi-box-arrow-left"></i></span>' +
-            '<h5 class="modal-title" id="logoutTitle">از بازاریو خارج می‌شوید؟</h5>' +
+            '<h5 class="modal-title" id="logoutTitle">از اخلاص غفوری خارج می‌شوید؟</h5>' +
             '<p class="text-muted small mt-2 mb-4">برای مدیریت فروشگاه، سفارش‌ها و محصولات باید دوباره وارد شوید.</p>' +
             '<div class="d-flex gap-2">' +
               '<button type="button" class="btn btn-soft flex-fill" data-bs-dismiss="modal">انصراف</button>' +
@@ -357,7 +357,7 @@
     var modalEl = qs("#logoutModal");
     if (window.bootstrap && modalEl) {
       window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
-    } else if (window.confirm("از بازاریو خارج می‌شوید؟")) {
+    } else if (window.confirm("از اخلاص غفوری خارج می‌شوید؟")) {
       var logoutForm = qs("#userLogoutForm");
       if (logoutForm) logoutForm.submit();
     }
@@ -493,7 +493,7 @@
 
   qsa("[data-upgrade]").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      toast("بازاریو ویژه به‌زودی می‌رسد — شما اولین نفری خواهید بود که باخبر می‌شود!", "info", "ممنون از علاقه شما");
+      toast("اخلاص غفوری ویژه به‌زودی می‌رسد — شما اولین نفری خواهید بود که باخبر می‌شود!", "info", "ممنون از علاقه شما");
     });
   });
 

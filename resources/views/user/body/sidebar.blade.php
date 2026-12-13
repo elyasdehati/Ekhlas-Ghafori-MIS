@@ -2,7 +2,7 @@
     <div class="sidebar-brand">
       <a href="{{ route('dashboard') }}" class="brand">
         <span class="brand-logo"><i class="bi bi-bag-heart-fill"></i></span>
-        <span class="brand-text"><strong>بازاریو</strong><span>مدیریت فروشگاه</span></span>
+        <span class="brand-text"><strong>اخلاص غفوری</strong><span>مدیریت فروشگاه</span></span>
       </a>
       <button class="icon-btn sidebar-close d-lg-none" type="button" data-sidebar-close aria-label="بستن نوار کناری">
         <i class="bi bi-x-lg"></i>
