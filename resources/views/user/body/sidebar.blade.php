@@ -70,6 +70,10 @@
         <span class="nav-icon"><i class="bi bi-arrow-left-right"></i></span>
         <span class="nav-label">تراکنش‌های حساب</span>
       </a>
+      <a class="nav-link" href="{{ route('reports.index') }}" data-nav="reports">
+        <span class="nav-icon"><i class="bi bi-bar-chart-line"></i></span>
+        <span class="nav-label">گزارشات</span>
+      </a>
 
       <a class="nav-link" href="{{ route('all.warehouses') }}" data-nav="warehouses">
         <span class="nav-icon"><i class="bi bi-building"></i></span>

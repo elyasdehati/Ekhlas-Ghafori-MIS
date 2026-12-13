@@ -14,6 +14,7 @@ use App\Http\Controllers\backend\ExpenseController;
 use App\Http\Controllers\backend\AccountController;
 use App\Http\Controllers\backend\EmployeeController;
 use App\Http\Controllers\backend\EmployeeSalaryController;
+use App\Http\Controllers\backend\ReportController;
 use App\Http\Controllers\SaleController;
 use Illuminate\Support\Facades\Route;
 
@@ -26,6 +27,8 @@ Route::get('/', function () {
 // })->middleware(['auth', 'verified'])->name('dashboard');
 
 Route::middleware('auth')->group(function () {
+
+    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
 
 
     Route::controller(UserController::class)->group(function () {
