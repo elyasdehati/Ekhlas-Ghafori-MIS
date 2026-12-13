@@ -6,6 +6,8 @@ use App\Models\Account;
 use App\Models\AccountTransaction;
 use App\Models\Branch;
 use App\Models\Due;
+use App\Models\EmployeeSalary;
+use App\Models\EmployeeSalaryPayment;
 use App\Models\Expense;
 use App\Models\Purchase;
 use App\Models\Sale;
@@ -110,16 +112,21 @@ class AccountPosting
     public function recordSaleReturn(Sale $sale, SaleReturn $return): void
     {
         $receivable = $this->controlAccount('receivables');
-        $this->post($receivable, 'out', 'adjustment', (string) $return->return_amount, $sale->currency,
-            'sale_return_receivable', $return->return_id, $return->return_date, 'برگشت فروش #'.$sale->sale_id);
+        if ((string) $return->due_reduction !== '0.00') {
+            $this->post($receivable, 'out', 'adjustment', (string) $return->due_reduction, $sale->currency,
+                'sale_return_receivable', $return->return_id, $return->return_date, 'کاهش قرض برگشت فروش #'.$sale->sale_id);
+        }
 
         if ((string) $return->refund_amount !== '0.00') {
             $cash = $this->paymentAccount($return->account_id ? (int) $return->account_id : null);
             $this->assertFunds($cash, $sale->currency, (string) $return->refund_amount);
             $this->post($cash, 'out', 'adjustment', (string) $return->refund_amount, $sale->currency,
                 'sale_return_cash', $return->return_id, $return->return_date, 'بازپرداخت برگشت فروش #'.$sale->sale_id);
-            $this->post($receivable, 'in', 'adjustment', (string) $return->refund_amount, $sale->currency,
-                'sale_return_refund_receivable', $return->return_id, $return->return_date, 'تسویهٔ بازپرداخت فروش #'.$sale->sale_id);
+        }
+
+        if ((string) $return->credit_amount !== '0.00') {
+            $this->post($this->controlAccount('payables'), 'in', 'adjustment', (string) $return->credit_amount, $sale->currency,
+                'sale_return_customer_credit', $return->return_id, $return->return_date, 'اعتبار مشتری از برگشت فروش #'.$sale->sale_id);
         }
     }
 
@@ -268,6 +275,33 @@ class AccountPosting
         $cash = $this->paymentAccount($accountId);
         $this->assertFunds($cash, $expense->currency, (string) $expense->amount);
         $this->post($cash, 'out', 'expense', (string) $expense->amount, $expense->currency, 'expense', $expense->id, $expense->expense_date, $expense->title);
+    }
+
+    /** Deduct a paid employee salary from its selected cash or bank account. */
+    public function recordEmployeeSalaryPayment(EmployeeSalary $salary, int $accountId): void
+    {
+        $account = Account::query()->where('account_id', $accountId)->where('branch_id', $this->mainBranchId())
+            ->whereIn('account_type', ['cash', 'bank'])->where('status', 'active')->lockForUpdate()->first();
+        if (! $account) {
+            throw ValidationException::withMessages(['account_id' => 'برای پرداخت معاش، حساب فعال نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
+        }
+
+        $this->assertFunds($account, (string) $salary->currency, (string) $salary->amount);
+        $this->post($account, 'out', 'expense', (string) $salary->amount, (string) $salary->currency,
+            'employee_salary', (int) $salary->salary_id, $salary->paid_at ?? now(), 'پرداخت معاش کارمند #'.$salary->employee_id.' · معاش #'.$salary->salary_id);
+    }
+
+    public function recordEmployeeSalaryInstallment(EmployeeSalaryPayment $payment, EmployeeSalary $salary, int $accountId): void
+    {
+        $account = Account::query()->where('account_id', $accountId)->where('branch_id', $this->mainBranchId())
+            ->whereIn('account_type', ['cash', 'bank'])->where('status', 'active')->lockForUpdate()->first();
+        if (! $account) {
+            throw ValidationException::withMessages(['account_id' => 'برای پرداخت معاش، حساب فعال نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
+        }
+
+        $this->assertFunds($account, (string) $payment->currency, (string) $payment->amount);
+        $this->post($account, 'out', 'expense', (string) $payment->amount, (string) $payment->currency,
+            'employee_salary_payment', (int) $payment->payment_id, $payment->paid_at, 'قسط معاش کارمند #'.$salary->employee_id.' · معاش #'.$salary->salary_id);
     }
 
     public function reverseExpense(Expense $expense): void

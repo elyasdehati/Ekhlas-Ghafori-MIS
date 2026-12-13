@@ -53,6 +53,15 @@
         <span class="nav-label">مصارف</span>
       </a>
 
+      <a class="nav-link" href="{{ route('employees.index') }}" data-nav="employees">
+        <span class="nav-icon"><i class="bi bi-person-badge"></i></span>
+        <span class="nav-label">کارمندان</span>
+      </a>
+      <a class="nav-link" href="{{ route('salaries.index') }}" data-nav="salaries">
+        <span class="nav-icon"><i class="bi bi-cash-coin"></i></span>
+        <span class="nav-label">معاش‌ها</span>
+      </a>
+
       <a class="nav-link" href="{{ route('accounts.index') }}" data-nav="accounts">
         <span class="nav-icon"><i class="bi bi-wallet2"></i></span>
         <span class="nav-label">حساب‌ها</span>

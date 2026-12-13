@@ -17,6 +17,7 @@ class SaleReturn extends Model
         'cost_amount' => 'decimal:2',
         'due_reduction' => 'decimal:2',
         'refund_amount' => 'decimal:2',
+        'credit_amount' => 'decimal:2',
     ];
 
     public function sale(): BelongsTo

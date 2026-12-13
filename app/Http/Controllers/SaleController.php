@@ -557,6 +557,7 @@ class SaleController extends Controller
         $data = $request->validate([
             'request_token' => ['required', 'uuid'],
             'return_date' => ['required', 'date'],
+            'refund_amount' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/', 'gte:0'],
             'payment_account_id' => ['nullable', 'integer', Rule::exists('accounts', 'account_id')],
             'note' => ['nullable', 'string', 'max:5000'],
             'items' => ['required', 'array', 'min:1', 'max:100'],
@@ -669,8 +670,14 @@ class SaleController extends Controller
                 [$currentTotal, $currentCost] = $this->calculateSaleItemTotals($sale);
                 $paid = $this->toScaledInteger((string) $sale->amount_paid, 2);
                 $currentDue = $this->bigCompare($currentTotal, $paid) > 0 ? $this->bigSubtract($currentTotal, $paid) : '0';
-                $dueReduction = $this->bigCompare($returnAmount, $currentDue) < 0 ? $returnAmount : $currentDue;
-                $refundAmount = $this->bigSubtract($returnAmount, $dueReduction);
+                $refundAmount = $this->toScaledInteger($data['refund_amount'], 2);
+                $maxRefund = $this->bigCompare($returnAmount, $paid) < 0 ? $returnAmount : $paid;
+                if ($this->bigCompare($refundAmount, $maxRefund) > 0) {
+                    throw ValidationException::withMessages(['refund_amount' => 'بازپرداخت نمی‌تواند از مبلغ برگشت یا مبلغ پرداخت‌شدهٔ فروش بیشتر باشد.']);
+                }
+                $returnAfterRefund = $this->bigSubtract($returnAmount, $refundAmount);
+                $dueReduction = $this->bigCompare($returnAfterRefund, $currentDue) < 0 ? $returnAfterRefund : $currentDue;
+                $creditAmount = $this->bigSubtract($returnAfterRefund, $dueReduction);
                 $netTotal = $this->bigSubtract($currentTotal, $returnAmount);
                 $netCost = $this->bigSubtract($currentCost, $returnCost);
                 $netPaid = $this->bigSubtract($paid, $refundAmount);
@@ -695,6 +702,7 @@ class SaleController extends Controller
                     'cost_amount' => $this->formatMinor($returnCost),
                     'due_reduction' => $this->formatMinor($dueReduction),
                     'refund_amount' => $this->formatMinor($refundAmount),
+                    'credit_amount' => $this->formatMinor($creditAmount),
                     'note' => $data['note'] ?? null,
                     'created_by' => $request->user()?->id,
                 ]);

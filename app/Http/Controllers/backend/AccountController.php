@@ -152,6 +152,47 @@ class AccountController extends Controller
         return redirect()->route('accounts.show', $account->account_id)->with('success', 'تراکنش حساب با موفقیت ثبت شد.');
     }
 
+    public function withdraw(Request $request, int $accountId)
+    {
+        $data = $request->validate([
+            'currency' => ['required', Rule::in(['USD', 'AFN'])],
+            'amount' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,15})(?:\\.\\d{1,2})?$/', 'gt:0'],
+            'transaction_date' => ['required', 'date'],
+            'description' => ['nullable', 'string', 'max:255'],
+        ], ['amount.gt' => 'مبلغ باید بیشتر از صفر باشد.']);
+
+        $account = DB::transaction(function () use ($accountId, $data) {
+            $account = Account::query()->with('branch')->whereKey($accountId)->where('status', 'active')->lockForUpdate()->firstOrFail();
+            $allowed = ($account->branch?->is_main && in_array($account->account_type, ['cash', 'bank'], true))
+                || ($account->branch && ! $account->branch->is_main && $account->account_type === 'general');
+            if (! $allowed) {
+                throw ValidationException::withMessages(['account' => 'برداشت فقط از حساب نقد یا بانک شعبهٔ اصلی و حساب عمومی شعبه‌های دیگر مجاز است.']);
+            }
+
+            $balance = $account->balances()[$data['currency']];
+            $hasFunds = (bool) DB::selectOne(
+                'SELECT CAST(? AS DECIMAL(18,2)) >= CAST(? AS DECIMAL(18,2)) AS has_funds',
+                [$balance, $data['amount']]
+            )->has_funds;
+            if (! $hasFunds) {
+                throw ValidationException::withMessages(['amount' => 'ماندهٔ حساب برای این برداشت کافی نیست.']);
+            }
+
+            AccountTransaction::create([
+                'account_id' => $account->account_id,
+                'direction' => 'out', 'category_type' => 'adjustment',
+                'amount' => $data['amount'], 'currency' => $data['currency'],
+                'transaction_date' => $data['transaction_date'],
+                'description' => $data['description'] ?: 'برداشت دستی از حساب',
+                'source_type' => 'manual_withdrawal', 'source_id' => $account->account_id,
+            ]);
+
+            return $account;
+        }, 3);
+
+        return redirect()->route('accounts.show', $account->account_id)->with('success', 'برداشت از حساب با موفقیت ثبت شد.');
+    }
+
     public function update(Request $request, int $accountId)
     {
         $account = Account::findOrFail($accountId);

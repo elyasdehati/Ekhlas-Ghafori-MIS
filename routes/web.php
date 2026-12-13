@@ -12,11 +12,13 @@ use App\Http\Controllers\backend\CustomerController;
 use App\Http\Controllers\backend\DueController;
 use App\Http\Controllers\backend\ExpenseController;
 use App\Http\Controllers\backend\AccountController;
+use App\Http\Controllers\backend\EmployeeController;
+use App\Http\Controllers\backend\EmployeeSalaryController;
 use App\Http\Controllers\SaleController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
-    return view('welcome');
+    return view('auth.login');
 });
 
 // Route::get('/dashboard', function () {
@@ -131,6 +133,20 @@ Route::middleware('auth')->group(function () {
         Route::get('/all/expenses/{expenseId}', 'ShowExpense')->name('expenses.show');
     });
 
+    // Employee and salary management
+    Route::get('/employees/{employeeId}/salaries', [EmployeeSalaryController::class, 'employeeDetails'])->name('employees.salaries.show');
+    Route::controller(EmployeeController::class)->prefix('/employees')->name('employees.')->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::post('/', 'store')->name('store');
+        Route::patch('/{employeeId}', 'update')->name('update');
+        Route::delete('/{employeeId}', 'destroy')->name('destroy');
+    });
+    Route::controller(EmployeeSalaryController::class)->prefix('/salaries')->name('salaries.')->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::post('/pay', 'pay')->name('pay');
+        Route::post('/manual-payment', 'manualPay')->name('manual-pay');
+    });
+
     Route::controller(AccountController::class)->prefix('/accounts')->name('accounts.')->group(function () {
         Route::get('/', 'index')->name('index');
         Route::post('/', 'store')->name('store');
@@ -138,6 +154,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/exchange-rate/refresh', 'refreshExchangeRate')->middleware('throttle:4,1')->name('exchange-rate.refresh');
         Route::patch('/exchange-rate', 'updateExchangeRate')->name('exchange-rate.update');
         Route::post('/{accountId}/deposit', 'deposit')->name('deposit');
+        Route::post('/{accountId}/withdraw', 'withdraw')->name('withdraw');
         Route::get('/{accountId}', 'show')->name('show');
         Route::post('/{accountId}/exchange', 'exchange')->name('exchange');
         Route::patch('/{accountId}', 'update')->name('update');
