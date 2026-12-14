@@ -16,6 +16,7 @@ use App\Http\Controllers\backend\EmployeeController;
 use App\Http\Controllers\backend\EmployeeSalaryController;
 use App\Http\Controllers\backend\ReportController;
 use App\Http\Controllers\backend\BackupController;
+use App\Http\Controllers\backend\UserAccessController;
 use App\Http\Controllers\SaleController;
 use Illuminate\Support\Facades\Route;
 
@@ -29,7 +30,7 @@ Route::get('/', function () {
 
 Route::middleware('auth')->group(function () {
 
-    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    Route::get('/reports', [ReportController::class, 'index'])->middleware('module:reports')->name('reports.index');
     Route::get('/backups', [BackupController::class, 'index'])->name('backups.index');
     Route::post('/backups', [BackupController::class, 'store'])->name('backups.store');
     Route::get('/backups/download/{filename}', [BackupController::class, 'download'])
@@ -37,13 +38,13 @@ Route::middleware('auth')->group(function () {
 
 
     Route::controller(UserController::class)->group(function () {
-        Route::get('/dashboard', 'Dashboard')->name('dashboard');
+        Route::get('/dashboard', 'Dashboard')->middleware('module:dashboard')->name('dashboard');
         Route::get('/profile', 'Profile')->name('profile.edit');
         Route::post('/user/logout', 'UserLogout')->name('user.logout');
     });
 
     // Supplier Controller
-    Route::controller(SupplierController::class)->group(function () {
+    Route::middleware('module:suppliers')->controller(SupplierController::class)->group(function () {
         Route::get('/all/supplier', 'AllSuppliers')->name('all.suppliers');
         Route::post('/store/supplier', 'StoreSupplier')->name('suppliers.store');
         Route::patch('/update/supplier/{supplierId}', 'UpdateSupplier')->name('suppliers.update');
@@ -51,7 +52,7 @@ Route::middleware('auth')->group(function () {
     });
 
     // Product Controller
-    Route::controller(ProductController::class)->group(function () {
+    Route::middleware('module:products')->controller(ProductController::class)->group(function () {
         Route::get('/all/product', 'AllProduct')->name('all.product');
         Route::post('/store/product', 'StoreProduct')->name('products.store');
         Route::patch('/update/product/{productId}', 'UpdateProduct')->name('products.update');
@@ -59,7 +60,7 @@ Route::middleware('auth')->group(function () {
     });
 
     // Purchase Controller
-    Route::controller(PurchaseController::class)->group(function () {
+    Route::middleware('module:purchases')->controller(PurchaseController::class)->group(function () {
         Route::get('/all/purchase', 'AllPurchases')->name('all.purchases');
         Route::post('/all/purchase', 'StorePurchase')->name('purchases.store');
         Route::get('/all/purchase/{purchaseId}', 'ViewPurchase')->name('purchases.show');
@@ -70,7 +71,7 @@ Route::middleware('auth')->group(function () {
     });
 
     // Warehouse Controller
-    Route::controller(WarehouseController::class)->group(function () {
+    Route::middleware('module:warehouses')->controller(WarehouseController::class)->group(function () {
         Route::get('/all/warehouses', 'AllWarehouses')->name('all.warehouses');
         Route::post('/store/warehouse', 'StoreWarehouse')->name('warehouses.store');
         Route::patch('/update/warehouse/{warehouseId}', 'UpdateWarehouse')->name('warehouses.update');
@@ -78,7 +79,7 @@ Route::middleware('auth')->group(function () {
     });
 
     // Stock and Stock Transfer Controller
-    Route::controller(StockController::class)->group(function () {
+    Route::middleware('module:stocks')->controller(StockController::class)->group(function () {
         Route::get('/all/stocks', 'AllStocks')->name('all.stocks');
         Route::post('/store/stock-transfer', 'StoreTransfer')->name('stock-transfers.store');
         Route::patch('/update/stock-transfer/{transferId}', 'UpdateTransfer')->name('stock-transfers.update');
@@ -87,7 +88,7 @@ Route::middleware('auth')->group(function () {
     });
 
     // Branch Controller
-    Route::controller(BranchController::class)->group(function () {
+    Route::middleware('module:branches')->controller(BranchController::class)->group(function () {
         Route::get('/all/branches', 'AllBranches')->name('all.branches');
         Route::post('/store/branch', 'StoreBranch')->name('branches.store');
         Route::get('/all/branches/{branchId}', 'ShowBranch')->name('branches.show');
@@ -97,7 +98,7 @@ Route::middleware('auth')->group(function () {
     });
 
     // Customer Controller
-    Route::controller(CustomerController::class)->group(function () {
+    Route::middleware('module:customers')->controller(CustomerController::class)->group(function () {
         Route::get('/all/customers', 'AllCustomers')->name('all.customers');
         Route::post('/store/customer', 'StoreCustomer')->name('customers.store');
         Route::get('/all/customers/{customerId}', 'ShowCustomer')->name('customers.show');
@@ -106,7 +107,7 @@ Route::middleware('auth')->group(function () {
     });
 
     // Sale Controller
-    Route::controller(SaleController::class)->group(function () {
+    Route::middleware('module:sales')->controller(SaleController::class)->group(function () {
         Route::get('/all/sales', 'AllSales')->name('all.sales');
         Route::get('/all/sales/create', 'CreateSale')->name('sales.create');
         Route::post('/store/sale', 'StoreSale')->name('sales.store');
@@ -119,7 +120,7 @@ Route::middleware('auth')->group(function () {
     });
 
     // Due Controller
-    Route::controller(DueController::class)->group(function () {
+    Route::middleware('module:dues')->controller(DueController::class)->group(function () {
         Route::get('/all/dues', 'AllDues')->name('all.dues');
         Route::get('/all/dues/create', 'CreateDue')->name('dues.create');
         Route::post('/store/due', 'StoreDue')->name('dues.store');
@@ -131,7 +132,7 @@ Route::middleware('auth')->group(function () {
     });
 
     // Expense Controller
-    Route::controller(ExpenseController::class)->group(function () {
+    Route::middleware('module:expenses')->controller(ExpenseController::class)->group(function () {
         Route::get('/all/expenses', 'AllExpenses')->name('all.expenses');
         Route::get('/all/expenses/create', 'CreateExpense')->name('expenses.create');
         Route::post('/store/expense', 'StoreExpense')->name('expenses.store');
@@ -142,20 +143,20 @@ Route::middleware('auth')->group(function () {
     });
 
     // Employee and salary management
-    Route::get('/employees/{employeeId}/salaries', [EmployeeSalaryController::class, 'employeeDetails'])->name('employees.salaries.show');
-    Route::controller(EmployeeController::class)->prefix('/employees')->name('employees.')->group(function () {
+    Route::get('/employees/{employeeId}/salaries', [EmployeeSalaryController::class, 'employeeDetails'])->middleware('module:salaries')->name('employees.salaries.show');
+    Route::middleware('module:employees')->controller(EmployeeController::class)->prefix('/employees')->name('employees.')->group(function () {
         Route::get('/', 'index')->name('index');
         Route::post('/', 'store')->name('store');
         Route::patch('/{employeeId}', 'update')->name('update');
         Route::delete('/{employeeId}', 'destroy')->name('destroy');
     });
-    Route::controller(EmployeeSalaryController::class)->prefix('/salaries')->name('salaries.')->group(function () {
+    Route::middleware('module:salaries')->controller(EmployeeSalaryController::class)->prefix('/salaries')->name('salaries.')->group(function () {
         Route::get('/', 'index')->name('index');
         Route::post('/pay', 'pay')->name('pay');
         Route::post('/manual-payment', 'manualPay')->name('manual-pay');
     });
 
-    Route::controller(AccountController::class)->prefix('/accounts')->name('accounts.')->group(function () {
+    Route::middleware('module:accounts')->controller(AccountController::class)->prefix('/accounts')->name('accounts.')->group(function () {
         Route::get('/', 'index')->name('index');
         Route::post('/', 'store')->name('store');
         Route::get('/transactions', 'transactions')->name('transactions');
@@ -168,6 +169,11 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{accountId}', 'update')->name('update');
         Route::delete('/{accountId}', 'destroy')->name('destroy');
     });
+
+    Route::get('/users', [UserAccessController::class, 'index'])->name('users.index');
+    Route::post('/users', [UserAccessController::class, 'store'])->name('users.store');
+    Route::put('/users/{user}', [UserAccessController::class, 'update'])->name('users.update');
+    Route::delete('/users/{user}', [UserAccessController::class, 'destroy'])->name('users.destroy');
 
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');

@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
-#[Fillable(['name', 'lastname', 'email', 'password', 'photo'])]
+#[Fillable(['name', 'lastname', 'email', 'password', 'photo', 'phone', 'access_permissions'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
@@ -28,6 +28,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_admin' => 'boolean',
+            'access_permissions' => 'array',
         ];
     }
 
@@ -38,5 +39,10 @@ class User extends Authenticatable
                 $user->forceFill(['is_admin' => true])->save();
             }
         });
+    }
+
+    public function canAccessModule(string $module): bool
+    {
+        return $this->is_admin || in_array($module, $this->access_permissions ?? [], true);
     }
 }
