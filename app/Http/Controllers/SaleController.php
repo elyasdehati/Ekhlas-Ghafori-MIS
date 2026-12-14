@@ -391,18 +391,32 @@ class SaleController extends Controller
 
     public function UpdateSale(Request $request, int $saleId)
     {
+        if ($request->input('customer_id') === 'new') {
+            $request->merge(['customer_id' => null]);
+        }
+        $newCustomerRequired = ! $request->filled('customer_id');
         $saleData = $request->validate([
-            'customer_id' => ['required', 'integer', Rule::exists('customers', 'customer_id')],
+            'customer_id' => ['nullable', 'integer', Rule::exists('customers', 'customer_id')],
+            'new_customer.name' => [Rule::requiredIf($newCustomerRequired), 'nullable', 'string', 'max:255'],
+            'new_customer.phone' => ['nullable', 'string', 'max:50'],
+            'new_customer.email' => ['nullable', 'email', 'max:255'],
+            'new_customer.address' => ['nullable', 'string', 'max:255'],
             'currency' => ['required', Rule::in(['USD', 'AFN'])],
             'exchange_rate' => [$request->input('currency') === 'AFN' ? 'required' : 'nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,11})(?:\\.\\d{1,6})?$/', 'gt:0'],
             'sale_date' => ['required', 'date'],
             'amount_paid' => ['nullable', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,15})(?:\\.\\d{1,2})?$/', 'gte:0'],
             'payment_account_id' => ['nullable', 'integer', Rule::exists('accounts', 'account_id')],
             'items' => ['required', 'array', 'min:1', 'max:100'],
-            'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'product_id')->where('status', 'active')],
+            'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'product_id')->where(function ($query) use ($saleId) {
+                $query->where('status', 'active')->orWhereIn('product_id', DB::table('sale_items')->select('product_id')->where('sale_id', $saleId));
+            })],
             'items.*.quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,14})(?:\\.\\d{1,3})?$/', 'gt:0'],
             'items.*.unit_price' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,13})(?:\\.\\d{1,4})?$/', 'gte:0'],
         ]);
+        $saleData['customer_id'] = $saleData['customer_id'] ?? null;
+        $saleData['new_customer'] = $saleData['customer_id']
+            ? []
+            : array_filter($saleData['new_customer'] ?? [], fn ($value) => $value !== null && $value !== '');
 
         DB::transaction(function () use ($saleId, $saleData) {
             $sale = Sale::where('sale_id', $saleId)->lockForUpdate()->firstOrFail();
@@ -476,8 +490,9 @@ class SaleController extends Controller
                 $stock->quantity = $this->formatScaled($quantity, 3);
                 $stock->save();
             }
+            $customerId = $saleData['customer_id'] ?? Customer::create($saleData['new_customer'])->customer_id;
             $sale->update([
-                'customer_id' => $saleData['customer_id'], 'currency' => $saleData['currency'],
+                'customer_id' => $customerId, 'currency' => $saleData['currency'],
                 'exchange_rate' => $saleData['currency'] === 'USD' ? '1.000000' : $saleData['exchange_rate'],
                 'total_amount' => $this->formatMinor($totalMinor), 'total_cost' => $this->formatMinor($costMinor),
                 'amount_paid' => $this->formatMinor($paid), 'due_amount' => $this->formatMinor($due),
