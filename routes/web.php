@@ -15,6 +15,7 @@ use App\Http\Controllers\backend\AccountController;
 use App\Http\Controllers\backend\EmployeeController;
 use App\Http\Controllers\backend\EmployeeSalaryController;
 use App\Http\Controllers\backend\ReportController;
+use App\Http\Controllers\backend\BackupController;
 use App\Http\Controllers\SaleController;
 use Illuminate\Support\Facades\Route;
 
@@ -29,6 +30,10 @@ Route::get('/', function () {
 Route::middleware('auth')->group(function () {
 
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    Route::get('/backups', [BackupController::class, 'index'])->name('backups.index');
+    Route::post('/backups', [BackupController::class, 'store'])->name('backups.store');
+    Route::get('/backups/download/{filename}', [BackupController::class, 'download'])
+        ->where('filename', 'db_backup_[A-Za-z0-9_-]+\.sql\.gz')->name('backups.download');
 
 
     Route::controller(UserController::class)->group(function () {

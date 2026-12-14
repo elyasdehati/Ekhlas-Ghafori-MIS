@@ -90,15 +90,13 @@
         <span class="nav-label">شاخه ها</span>
       </a>
 
-      <div class="nav-section"><span>مدیریت</span></div>
-      <a class="nav-link" href="forms.html" data-nav="forms">
-        <span class="nav-icon"><i class="bi bi-plus-square-dotted"></i></span>
-        <span class="nav-label">افزودن محصول</span>
-      </a>
-      <a class="nav-link" href="{{ route('profile.edit') }}" data-nav="settings">
-        <span class="nav-icon"><i class="bi bi-sliders2"></i></span>
-        <span class="nav-label">تنظیمات</span>
-      </a>
+      @if(auth()->user()?->is_admin)
+        <a class="nav-link" href="{{ route('backups.index') }}" data-nav="backups">
+            <span class="nav-icon"><i class="bi bi-database-down"></i></span>
+            <span class="nav-label">پشتیبان دیتابیس</span>
+        </a>
+      @endif
+
     </nav>
 
     <div class="sidebar-foot">
