@@ -136,7 +136,8 @@
     @php
         $headerUser = auth()->user();
         $headerInitials = mb_substr($headerUser->name ?? '', 0, 1).mb_substr($headerUser->lastname ?? '', 0, 1);
-        $headerPhotoStyle = $headerUser->photo ? "background-image:url('".\Illuminate\Support\Facades\Storage::disk('public')->url($headerUser->photo)."');background-size:cover;background-position:center;color:transparent;" : '';
+        $headerPhotoUrl = $headerUser->photo ? (str_starts_with($headerUser->photo, 'assets/img/profile/') ? asset($headerUser->photo) : \Illuminate\Support\Facades\Storage::disk('public')->url($headerUser->photo)) : null;
+        $headerPhotoStyle = $headerPhotoUrl ? "background-image:url('".$headerPhotoUrl."');background-size:cover;background-position:center;color:transparent;" : '';
     @endphp
     <div class="dropdown profile-dropdown">
         <button class="profile-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="منوی حساب">

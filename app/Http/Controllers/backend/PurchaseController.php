@@ -44,7 +44,7 @@ class PurchaseController extends Controller
             'suppliers' => Supplier::orderBy('name')->get(),
             'warehouses' => Warehouse::orderBy('location')->get(),
             'products' => $products,
-            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
+            'purchaseUnitCostsUsd' => Product::latestReceivedPurchaseCostsUsd($products->pluck('product_id')),
             'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
             'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
             'search' => $search,
@@ -327,13 +327,16 @@ class PurchaseController extends Controller
         foreach ($purchase->items as $item) {
             $productId = (int) $item->product_id;
             $quantity = $this->toScaledInteger($item->quantity, 3);
-            $existing[$productId] = $this->bigAdd($existing[$productId] ?? '0', $quantity);
+            $key = $productId.'|'.$this->toScaledInteger($item->unit_cost, 4).'|'.$this->toScaledInteger($item->unit_cost_usd, 4);
+            $existing[$key] = $this->bigAdd($existing[$key] ?? '0', $quantity);
         }
         $submitted = [];
         foreach ($data['items'] as $item) {
             $productId = (int) $item['product_id'];
             $quantity = $this->toScaledInteger($item['quantity'], 3);
-            $submitted[$productId] = $this->bigAdd($submitted[$productId] ?? '0', $quantity);
+            $unitCostUsd = $this->convertToUsd($item['unit_cost'], 4, $data['currency'], (string) ($data['exchange_rate'] ?: '1'));
+            $key = $productId.'|'.$this->toScaledInteger($item['unit_cost'], 4).'|'.$this->toScaledInteger($unitCostUsd, 4);
+            $submitted[$key] = $this->bigAdd($submitted[$key] ?? '0', $quantity);
         }
         ksort($existing, SORT_NUMERIC);
         ksort($submitted, SORT_NUMERIC);

@@ -74,7 +74,7 @@
         <article class="product-card" style="--accent:#6366f1">
           <div class="product-media">
             @if($product->image)
-              <img class="product-image" src="{{ asset('storage/'.$product->image) }}" alt="{{ $product->name }}">
+              <img class="product-image" src="{{ str_starts_with($product->image, 'assets/img/products/') ? asset($product->image) : asset('storage/'.$product->image) }}" alt="{{ $product->name }}">
             @else
               <i class="bi bi-box-seam"></i>
             @endif
@@ -95,11 +95,10 @@
               data-category="{{ $product->category }}" data-brand="{{ $product->brand }}"
               data-barcode="{{ $product->barcode }}" data-description="{{ $product->description }}"
               data-price="{{ $product->sell_price }}" data-currency="{{ $product->sell_currency }}"
-              data-purchase-cost="{{ $purchaseUnitCosts[$product->product_id]['amount'] ?? '' }}"
-              data-purchase-currency="{{ $purchaseUnitCosts[$product->product_id]['currency'] ?? '' }}"
+              data-purchase-history="{{ $purchaseCostHistory->get($product->product_id, collect())->map(fn ($item) => ['purchase_id' => $item->purchase_id, 'date' => $item->date, 'quantity' => $item->quantity, 'unit_cost' => $item->unit_cost, 'currency' => $item->currency])->values()->toJson() }}"
               data-main-stock="{{ $product->main_branch_stock ?? '0.000' }}"
               data-status="{{ $product->status }}"
-              data-image="{{ $product->image ? asset('storage/'.$product->image) : '' }}"
+              data-image="{{ $product->image ? (str_starts_with($product->image, 'assets/img/products/') ? asset($product->image) : asset('storage/'.$product->image)) : '' }}"
               data-created="{{ optional($product->created_at)->toIso8601String() }}"
               data-update-url="{{ route('products.update', $product->product_id) }}"
               data-delete-url="{{ route('products.destroy', $product->product_id) }}">
@@ -129,7 +128,6 @@
               <dt class="col-5 mb-2">دسته‌بندی</dt><dd class="col-7" id="infoProductCategory"></dd>
               <dt class="col-5 mb-2">برند</dt><dd class="col-7" id="infoProductBrand"></dd>
               <dt class="col-5 mb-2">بارکد</dt><dd class="col-7"><code class="product-barcode" id="infoProductBarcode" dir="ltr"></code></dd>
-              <dt class="col-5 mb-2">قیمت واحد خرید</dt><dd class="col-7" id="infoProductPurchaseCost"></dd>
               <dt class="col-5 mb-2">موجودی شعبهٔ اصلی</dt><dd class="col-1" id="infoProductMainStock" dir="ltr"></dd>
               <dt class="col-5 mb-2">قیمت فروش</dt><dd class="col-7" id="infoProductPrice"></dd>
               <dt class="col-5 mb-2">واحد پول</dt><dd class="col-7" id="infoProductCurrency"></dd>
@@ -137,6 +135,15 @@
               <dt class="col-5 mb-2">تاریخ ثبت</dt><dd class="col-7" id="infoProductCreated" dir="ltr"></dd>
               <dt class="col-12 mb-2">توضیحات</dt><dd class="col-12" id="infoProductDescription" style="white-space:pre-wrap"></dd>
             </dl>
+          </div>
+          <div class="col-12">
+            <h3 class="h6 mb-2">قیمت‌های ثبت‌شده در خریدهای دریافت‌شده</h3>
+            <div class="table-responsive">
+              <table class="table table-sm table-bordered align-middle mb-0">
+                <thead><tr><th>شمارهٔ خرید</th><th>تاریخ</th><th>تعداد خرید</th><th>قیمت واحد خرید</th></tr></thead>
+                <tbody id="infoProductPurchaseHistory"></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
@@ -229,7 +236,27 @@
         setText('infoProductDescription', selectedProduct.description);
         const saleCurrency = selectedProduct.currency === 'USD' ? 'USD' : 'AFN';
         setText('infoProductPrice', Number(selectedProduct.price || 0).toLocaleString('en-US', { minimumFractionDigits: saleCurrency === 'USD' ? 2 : 0, maximumFractionDigits: saleCurrency === 'USD' ? 2 : 0 }) + ' ' + (saleCurrency === 'USD' ? '$' : '؋'));
-        setText('infoProductPurchaseCost', selectedProduct.purchaseCost ? Number(selectedProduct.purchaseCost).toLocaleString('fa-IR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + ' ' + (selectedProduct.purchaseCurrency === 'USD' ? '$' : '؋') : 'سابقهٔ خرید دریافت‌شده ندارد');
+        const purchaseHistoryBody = document.getElementById('infoProductPurchaseHistory');
+        purchaseHistoryBody.replaceChildren();
+        let purchaseHistory = [];
+        try { purchaseHistory = JSON.parse(selectedProduct.purchaseHistory || '[]'); } catch (_) { purchaseHistory = []; }
+        purchaseHistory.forEach(function (purchase) {
+          const row = document.createElement('tr');
+          [purchase.purchase_id, purchase.date, Number(purchase.quantity || 0).toLocaleString('fa-IR', { maximumFractionDigits: 3 }), Number(purchase.unit_cost || 0).toLocaleString('fa-IR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + ' ' + (purchase.currency === 'USD' ? '$' : '؋')].forEach(function (value) {
+            const cell = document.createElement('td');
+            cell.textContent = value == null ? '—' : value;
+            row.appendChild(cell);
+          });
+          purchaseHistoryBody.appendChild(row);
+        });
+        if (purchaseHistory.length === 0) {
+          const row = document.createElement('tr');
+          const cell = document.createElement('td');
+          cell.colSpan = 4;
+          cell.textContent = 'سابقهٔ خرید دریافت‌شده ندارد';
+          row.appendChild(cell);
+          purchaseHistoryBody.appendChild(row);
+        }
         setText('infoProductMainStock', Number(selectedProduct.mainStock || 0).toLocaleString('fa-IR', { minimumFractionDigits: 0, maximumFractionDigits: 3 }));
         setText('infoProductCurrency', selectedProduct.currency === 'USD' ? 'دلار' : 'افغانی');
         setText('infoProductStatus', selectedProduct.status === 'active' ? 'فعال' : 'غیرفعال');

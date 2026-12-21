@@ -7,20 +7,24 @@
   $qty = fn ($amount) => number_format((float) ($amount ?? 0), 3);
   $currencies = ['USD' => '$', 'AFN' => '؋'];
   $financialCards = [
-    ['title'=>'مجموع خریدها در بازه','USD'=>$purchases['USD']['total']??0,'AFN'=>$purchases['AFN']['total']??0],
-    ['title'=>'پرداخت خریدها در بازه','USD'=>$purchases['USD']['paid']??0,'AFN'=>$purchases['AFN']['paid']??0],
-    ['title'=>'قرض خرید از تأمین‌کننده‌ها · جاری','USD'=>$purchasePayables['USD']['due']??0,'AFN'=>$purchasePayables['AFN']['due']??0],
-    ['title'=>'مجموع فروش مشتریان در بازه','USD'=>$customerSales['USD']['total']??0,'AFN'=>$customerSales['AFN']['total']??0],
+    ['title'=>'مجموع خریدها','USD'=>$purchases['USD']['total']??0,'AFN'=>$purchases['AFN']['total']??0],
+    ['title'=>'مجموعه پرداخت شده خرید ها','USD'=>$purchases['USD']['paid']??0,'AFN'=>$purchases['AFN']['paid']??0],
+    ['title'=>'مجموعه قرض خرید ها (جاری)','USD'=>$purchasePayables['USD']['due']??0,'AFN'=>$purchasePayables['AFN']['due']??0],
+    ['title'=>'مجموع فروش مشتریان','USD'=>$customerSales['USD']['total']??0,'AFN'=>$customerSales['AFN']['total']??0],
     ['title'=>'پول خالص دریافت‌شده از فروش‌ها','USD'=>$customerReceipts['USD']??0,'AFN'=>$customerReceipts['AFN']??0],
-    ['title'=>'باقی‌داری مشتری‌ها · جاری','USD'=>$customerDue['USD']['due']??0,'AFN'=>$customerDue['AFN']['due']??0],
+    ['title'=>'قرض های مشتری‌ها · جاری','USD'=>$customerDue['USD']['due']??0,'AFN'=>$customerDue['AFN']['due']??0],
     ['title'=>'فروش به شعبه‌ها از شعبهٔ اصلی یا گدام','USD'=>$branchPurchaseTotals['USD']['total']??0,'AFN'=>$branchPurchaseTotals['AFN']['total']??0],
     ['title'=>'پول دریافت‌شده از خرید شعبه‌ها','USD'=>$branchReceipts['USD']??0,'AFN'=>$branchReceipts['AFN']??0],
     ['title'=>'قرض شعبه‌های خریدار · جاری','USD'=>$branchDue['USD']['due']??0,'AFN'=>$branchDue['AFN']['due']??0],
-    ['title'=>'مصارف ثبت‌شده در بازه','USD'=>$expenses['USD']['amount']??0,'AFN'=>$expenses['AFN']['amount']??0],
-    ['title'=>'معاش پرداخت‌شده در بازه','USD'=>$salaryPaid['USD']['amount']??0,'AFN'=>$salaryPaid['AFN']['amount']??0],
+    ['title'=>'مصارف پرداخت‌شده','USD'=>$expensesPaid['USD']['amount']??0,'AFN'=>$expensesPaid['AFN']['amount']??0],
+    ['title'=>'معاش پرداخت‌شده','USD'=>$salaryPaid['USD']['amount']??0,'AFN'=>$salaryPaid['AFN']['amount']??0],
+    ['title'=>'مجموعه قیمت خرید اقلام فروخته شده','USD'=>$soldProductCost['USD']['amount']??0,'AFN'=>$soldProductCost['AFN']['amount']??0],
+    ['title'=>'مجموعه قیمت خرید اقلام برگشت شده','USD'=>$returnedProductCost['USD']['amount']??0,'AFN'=>$returnedProductCost['AFN']['amount']??0],
+    ['title'=>'پرداخت قرض خرید به تأمین‌کننده‌ها','USD'=>$purchaseDebtPaid['USD']['amount']??0,'AFN'=>$purchaseDebtPaid['AFN']['amount']??0],
+    ['title'=>'خالص قرض متفرقه · پرداخت منفی، برگشت مثبت','USD'=>$otherLoanFlow['USD']['amount']??0,'AFN'=>$otherLoanFlow['AFN']['amount']??0],
     ['title'=>'سررسیدهای پرداخت‌نشدهٔ معاش · جاری','USD'=>$salaryPending['USD']['amount']??0,'AFN'=>$salaryPending['AFN']['amount']??0],
     ['title'=>'سود ناخالص فروش مشتریان','USD'=>(float)($customerSales['USD']['total']??0)-(float)($customerSales['USD']['cost']??0),'AFN'=>(float)($customerSales['AFN']['total']??0)-(float)($customerSales['AFN']['cost']??0)],
-    ['title'=>'نتیجهٔ عملیاتی تخمینی','USD'=>(float)($customerSales['USD']['total']??0)-(float)($customerSales['USD']['cost']??0)-(float)($expenses['USD']['amount']??0)-(float)($salaryPaid['USD']['amount']??0),'AFN'=>(float)($customerSales['AFN']['total']??0)-(float)($customerSales['AFN']['cost']??0)-(float)($expenses['AFN']['amount']??0)-(float)($salaryPaid['AFN']['amount']??0)],
+    ['title'=>'مفاد خالص','USD'=>$netProfit['USD']??0,'AFN'=>$netProfit['AFN']??0,'positive'=>true],
   ];
 @endphp
 <style>
@@ -59,8 +63,8 @@
     @foreach($otherBranchBalances as $balance)<div class="col-12 col-sm-6 col-xl-3"><div class="report-card"><small>حساب عمومی · {{ $balance['branch']->name }}</small><strong dir="ltr">{{ $fmt($balance['USD']) }} $</strong><strong dir="ltr">{{ $fmt($balance['AFN']) }} ؋</strong></div></div>@endforeach
   </div>
 
-  <section class="panel report-section"><div class="panel-head"><div><h3>خلاصهٔ مالی</h3><p>مبالغ USD و AFN جداگانه هستند و با نرخ تبدیل باهم جمع نشده‌اند.</p></div></div>
-    <div class="row g-3 p-3 pt-0">@foreach($financialCards as $metric)<div class="col-12 col-sm-6 col-xl-3"><div class="metric-card"><h4>{{ $metric['title'] }}</h4><div class="metric-value"><span>USD</span><span>{{ $fmt($metric['USD']) }} $</span></div><div class="metric-value"><span>AFN</span><span>{{ $fmt($metric['AFN']) }} ؋</span></div></div></div>@endforeach</div>
+  <section class="panel report-section"><div class="panel-head"><div><h3>خلاصهٔ مالی</h3><p>مبالغ USD و AFN جدا هستند. مفاد خالص = دریافت فروش مشتریان و شعبه‌ها − مصارف پرداخت‌شده − معاش پرداخت‌شده − بهای اقلام فروخته‌شده + بهای اقلام برگشت‌شده − پرداخت قرض خرید + خالص قرض متفرقه. دریافت قرض فروش مشتری و شعبه در دریافت فروش حساب شده و دوباره جمع نمی‌شود.</p></div></div>
+    <div class="row g-3 p-3 pt-0">@foreach($financialCards as $metric)<div class="col-12 col-sm-6 col-xl-3"><div class="metric-card"><h4>{{ $metric['title'] }}</h4><div class="metric-value"><span>USD</span><span class="{{ !empty($metric['positive'])?'text-success':'' }}">{{ $fmt($metric['USD']) }} $</span></div><div class="metric-value"><span>AFN</span><span class="{{ !empty($metric['positive'])?'text-success':'' }}">{{ $fmt($metric['AFN']) }} ؋</span></div></div></div>@endforeach</div>
   </section>
 
   <section class="panel report-section"><div class="panel-head"><div><h3>تعداد اقلام و برگشت فروش</h3><p>مقدارها بر اساس ارز اسناد مربوطه جدا شده‌اند.</p></div></div>

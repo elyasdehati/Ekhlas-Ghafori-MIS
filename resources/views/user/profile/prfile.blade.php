@@ -21,7 +21,7 @@
           @method('PATCH')
           <div class="d-flex align-items-center gap-3 flex-wrap mb-4">
             @php($initials = mb_substr($user->name, 0, 1).mb_substr($user->lastname ?? '', 0, 1))
-            <span class="avatar avatar-gradient avatar-lg profile-photo-preview" style="width:64px;height:64px;font-size:1.05rem;{{ $user->photo ? 'background-image:url('.\Illuminate\Support\Facades\Storage::disk('public')->url($user->photo).');background-size:cover;background-position:center;color:transparent;' : '' }}">{{ $initials }}</span>
+            <span class="avatar avatar-gradient avatar-lg profile-photo-preview" style="width:64px;height:64px;font-size:1.05rem;{{ $user->photo ? 'background-image:url('.(str_starts_with($user->photo, 'assets/img/profile/') ? asset($user->photo) : \Illuminate\Support\Facades\Storage::disk('public')->url($user->photo)).');background-size:cover;background-position:center;color:transparent;' : '' }}">{{ $initials }}</span>
             <div class="flex-grow-1"><strong style="font-size:.9rem">عکس پروفایل</strong></div>
             <div>
               <input type="file" id="photo" name="photo" accept="image/png,image/jpeg" class="d-none">

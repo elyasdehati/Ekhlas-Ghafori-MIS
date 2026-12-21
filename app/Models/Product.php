@@ -22,42 +22,60 @@ class Product extends Model
         return $this->hasMany(StockTransfer::class, 'product_id', 'product_id');
     }
 
-    /** Weighted unit purchase cost, in USD, from received purchase records. */
-    public static function purchaseUnitCostsUsd(iterable $productIds): Collection
+    /** Latest received purchase line cost in USD, for a purchase form's suggested value. */
+    public static function latestReceivedPurchaseCostsUsd(iterable $productIds): Collection
     {
         $ids = collect($productIds)->filter()->unique()->values();
-        if ($ids->isEmpty()) {
-            return collect();
-        }
+        if ($ids->isEmpty()) return collect();
 
         return PurchaseItem::query()
-            ->selectRaw('product_id, CAST(SUM(quantity * unit_cost_usd) / NULLIF(SUM(quantity), 0) AS DECIMAL(18, 4)) AS purchase_unit_cost_usd')
-            ->whereIn('product_id', $ids)
-            ->whereHas('purchase', fn ($query) => $query->where('status', 'received'))
-            ->groupBy('product_id')
-            ->pluck('purchase_unit_cost_usd', 'product_id');
+            ->join('purchases', 'purchases.purchase_id', '=', 'purchase_items.purchase_id')
+            ->whereIn('purchase_items.product_id', $ids)
+            ->where('purchases.status', 'received')
+            ->orderByDesc('purchases.date')->orderByDesc('purchases.purchase_id')->orderByDesc('purchase_items.purchase_item_id')
+            ->get(['purchase_items.product_id', 'purchase_items.unit_cost_usd'])
+            ->unique('product_id')->pluck('unit_cost_usd', 'product_id');
     }
 
-    /** Weighted purchase cost in the currency used by the product's latest received purchase. */
-    public static function purchaseUnitCostsInLatestCurrency(iterable $productIds): Collection
+    /** Received purchase lines grouped by their exact displayed unit price. */
+    public static function receivedPurchaseCostHistory(iterable $productIds): Collection
     {
         $ids = collect($productIds)->filter()->unique()->values();
         if ($ids->isEmpty()) {
             return collect();
         }
 
-        $costs = PurchaseItem::query()
+        $history = PurchaseItem::query()
             ->join('purchases', 'purchases.purchase_id', '=', 'purchase_items.purchase_id')
-            ->selectRaw('purchase_items.product_id, purchases.currency, CAST(SUM(purchase_items.quantity * purchase_items.unit_cost) / NULLIF(SUM(purchase_items.quantity), 0) AS DECIMAL(18, 4)) AS unit_cost, MAX(purchases.date) AS latest_date, MAX(purchases.purchase_id) AS latest_purchase_id')
             ->whereIn('purchase_items.product_id', $ids)
             ->where('purchases.status', 'received')
-            ->groupBy('purchase_items.product_id', 'purchases.currency')
-            ->get();
+            ->orderByDesc('purchases.date')
+            ->orderByDesc('purchases.purchase_id')
+            ->get([
+                'purchase_items.product_id',
+                'purchase_items.quantity',
+                'purchase_items.unit_cost',
+                'purchases.purchase_id',
+                'purchases.date',
+                'purchases.currency',
+            ])
+            ->groupBy('product_id');
 
-        return $costs->groupBy('product_id')->map(function (Collection $productCosts) {
-            $latest = $productCosts->sortByDesc(fn ($cost) => [$cost->latest_date, (int) $cost->latest_purchase_id])->first();
-
-            return ['amount' => (string) $latest->unit_cost, 'currency' => $latest->currency];
-        });
+        return $history->map(fn ($items) => $items
+            ->groupBy(fn ($item) => $item->currency.'|'.number_format((float) $item->unit_cost, 4, '.', ''))
+            ->map(function ($samePrice) {
+                $first = $samePrice->first();
+                $quantity = '0.000';
+                foreach ($samePrice as $item) {
+                    $quantity = bcadd($quantity, (string) $item->quantity, 3);
+                }
+                return (object) [
+                    'purchase_id' => $samePrice->pluck('purchase_id')->unique()->implode(', '),
+                    'date' => $samePrice->pluck('date')->map(fn ($date) => (string) $date)->unique()->implode(', '),
+                    'quantity' => $quantity,
+                    'unit_cost' => (string) $first->unit_cost,
+                    'currency' => $first->currency,
+                ];
+            })->values());
     }
 }

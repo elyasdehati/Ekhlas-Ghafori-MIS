@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Intervention\Image\Laravel\Facades\Image;
 use Illuminate\View\View;
@@ -40,17 +41,22 @@ class ProfileController extends Controller
         }
 
         if ($photo) {
-            $photoPath = 'profile-photos/'.Str::uuid().'.jpg';
+            $photoPath = 'assets/img/profile/'.Str::uuid().'.jpg';
             $processedPhoto = Image::decode($photo)
                 ->cover(512, 512)
                 ->encodeUsingFileExtension('jpg', quality: 85);
 
-            if (! Storage::disk('public')->put($photoPath, (string) $processedPhoto)) {
+            File::ensureDirectoryExists(public_path('assets/img/profile'));
+            if (File::put(public_path($photoPath), (string) $processedPhoto) === false) {
                 return back()->withErrors(['photo' => 'ذخیره عکس انجام نشد؛ دوباره تلاش کنید.'])->withInput();
             }
 
             if ($user->photo) {
-                Storage::disk('public')->delete($user->photo);
+                if (str_starts_with($user->photo, 'assets/img/profile/')) {
+                    File::delete(public_path($user->photo));
+                } else {
+                    Storage::disk('public')->delete($user->photo);
+                }
             }
             $user->photo = $photoPath;
         }

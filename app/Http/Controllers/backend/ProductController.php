@@ -7,6 +7,7 @@ use App\Models\Branch;
 use App\Models\Product;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -22,7 +23,7 @@ class ProductController extends Controller
             ->orderByDesc('created_at')->get();
         return view('user.backend.product.index', [
             'products' => $products,
-            'purchaseUnitCosts' => Product::purchaseUnitCostsInLatestCurrency($products->pluck('product_id')),
+            'purchaseCostHistory' => Product::receivedPurchaseCostHistory($products->pluck('product_id')),
             'categories' => Product::query()->whereNotNull('category')->where('category', '!=', '')->distinct()->orderBy('category')->pluck('category'),
         ]);
     }
@@ -42,12 +43,13 @@ class ProductController extends Controller
         ]);
 
         if ($request->hasFile('image')) {
-            $imagePath = 'products/'.Str::uuid().'.jpg';
+            $imagePath = 'assets/img/products/'.Str::uuid().'.jpg';
             $processedImage = Image::decode($request->file('image'))
                 ->scaleDown(width: 1600, height: 1600)
                 ->encodeUsingFileExtension('jpg', quality: 85);
 
-            if (! Storage::disk('public')->put($imagePath, (string) $processedImage)) {
+            File::ensureDirectoryExists(public_path('assets/img/products'));
+            if (File::put(public_path($imagePath), (string) $processedImage) === false) {
                 return back()->withErrors(['image' => 'ذخیرهٔ تصویر انجام نشد؛ دوباره تلاش کنید.'])->withInput();
             }
 
@@ -75,19 +77,20 @@ class ProductController extends Controller
         ]);
 
         if ($request->hasFile('image')) {
-            $imagePath = 'products/'.Str::uuid().'.jpg';
+            $imagePath = 'assets/img/products/'.Str::uuid().'.jpg';
             $processedImage = Image::decode($request->file('image'))
                 ->scaleDown(width: 1600, height: 1600)
                 ->encodeUsingFileExtension('jpg', quality: 85);
 
-            if (! Storage::disk('public')->put($imagePath, (string) $processedImage)) {
+            File::ensureDirectoryExists(public_path('assets/img/products'));
+            if (File::put(public_path($imagePath), (string) $processedImage) === false) {
                 return back()->withErrors(['image' => 'ذخیرهٔ تصویر انجام نشد؛ دوباره تلاش کنید.'])->withInput();
             }
 
             $previousImage = $product->image;
             $validated['image'] = $imagePath;
             $product->update($validated);
-            if ($previousImage) Storage::disk('public')->delete($previousImage);
+            if ($previousImage) $this->deleteProductImage($previousImage);
         } else {
             $product->update($validated);
         }
@@ -108,8 +111,18 @@ class ProductController extends Controller
             throw $exception;
         }
 
-        if ($imagePath) Storage::disk('public')->delete($imagePath);
+        if ($imagePath) $this->deleteProductImage($imagePath);
 
         return redirect()->route('all.product')->with('success', 'محصول با موفقیت حذف شد.');
+    }
+
+    private function deleteProductImage(string $path): void
+    {
+        if (str_starts_with($path, 'assets/img/products/')) {
+            File::delete(public_path($path));
+            return;
+        }
+
+        Storage::disk('public')->delete($path);
     }
 }

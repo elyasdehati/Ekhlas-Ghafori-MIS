@@ -5,7 +5,6 @@ namespace App\Http\Controllers;
 use App\Models\Branch;
 use App\Models\Customer;
 use App\Models\Product;
-use App\Models\PurchaseItem;
 use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\SaleReturn;
@@ -13,6 +12,7 @@ use App\Models\Stock;
 use App\Models\Warehouse;
 use App\Services\AccountPosting;
 use App\Services\ExchangeRateService;
+use App\Services\InventoryCosting;
 use App\Support\TablePagination;
 use App\Support\DatePeriodFilter;
 use Illuminate\Database\QueryException;
@@ -131,22 +131,21 @@ class SaleController extends Controller
             'products' => $saleFormProducts,
             'customers' => Customer::orderBy('name')->get(),
             'mainBranch' => $mainBranch,
-            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($saleFormProducts->pluck('product_id')),
+            'inventoryCostLayers' => $mainBranch ? app(InventoryCosting::class)->availableForLocation('branch', (int) $mainBranch->branch_id) : [],
             'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
             'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
-            'purchaseUnitCosts' => Product::purchaseUnitCostsInLatestCurrency($saleFormProducts->pluck('product_id')),
         ]);
     }
 
     public function CreateSale()
     {
         $products = Product::where('status', 'active')->orderBy('name')->get();
+        $mainBranch = Branch::where('is_main', true)->first();
         return view('user.backend.sale.create', [
             'products' => $products,
             'customers' => Customer::orderBy('name')->get(),
-            'mainBranch' => Branch::where('is_main', true)->first(),
-            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
-            'purchaseUnitCosts' => Product::purchaseUnitCostsInLatestCurrency($products->pluck('product_id')),
+            'mainBranch' => $mainBranch,
+            'inventoryCostLayers' => $mainBranch ? app(InventoryCosting::class)->availableForLocation('branch', (int) $mainBranch->branch_id) : [],
             'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
             'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
         ]);
@@ -204,14 +203,16 @@ class SaleController extends Controller
                 $itemsToCreate = [];
                 $totalMinor = '0';
                 $costMinor = '0';
+                $inventoryCosting = app(InventoryCosting::class);
                 foreach ($data['items'] as $index => $item) {
                     $productId = (int) $item['product_id'];
                     $quantityScaled = $this->toScaledInteger($item['quantity'], 3);
                     $unitPriceScaled = $this->toScaledInteger($item['unit_price'], 4);
                     $lineTotal = $this->lineAmountMinor($quantityScaled, $unitPriceScaled);
-                    $unitCostUsd = $this->weightedPurchaseCost($productId);
-                    $unitCostInSaleCurrency = $this->weightedPurchaseCostInCurrency($productId, $data['currency'], $exchangeRate);
-                    $lineCost = $this->lineAmountMinor($quantityScaled, $unitCostInSaleCurrency);
+                    $cost = $inventoryCosting->consume($productId, $data['source_type'], (int) $data['source_id'], $item['quantity'], ! empty($item['cost_layer_id']) ? (int) $item['cost_layer_id'] : null);
+                    $unitCostUsd = $cost['unit_cost_usd'];
+                    $rateDecimal = $data['currency'] === 'USD' ? '1' : bcdiv($exchangeRate, '1000000', 6);
+                    $lineCost = $this->toScaledInteger(bcadd(bcmul($cost['cost_usd'], $rateDecimal, 4), '0.005', 2), 2);
                     $totalMinor = $this->bigAdd($totalMinor, $lineTotal);
                     $costMinor = $this->bigAdd($costMinor, $lineCost);
                     $itemsToCreate[] = [
@@ -219,8 +220,9 @@ class SaleController extends Controller
                         'quantity' => $item['quantity'],
                         'unit_price' => $item['unit_price'],
                         'total_price' => $this->formatMinor($lineTotal),
-                        'unit_cost_usd' => $this->formatScaled($unitCostUsd, 4),
+                        'unit_cost_usd' => $unitCostUsd,
                         'cost_amount' => $this->formatMinor($lineCost),
+                        'cost_allocations' => $cost['allocations'],
                     ];
                 }
                 if (strlen($totalMinor) > 18 || strlen($costMinor) > 18) {
@@ -264,7 +266,10 @@ class SaleController extends Controller
                 ]);
 
                 foreach ($itemsToCreate as $item) {
-                    $sale->items()->create($item);
+                    $allocations = $item['cost_allocations'];
+                    unset($item['cost_allocations']);
+                    $saleItem = $sale->items()->create($item);
+                    $inventoryCosting->attachSaleItem($saleItem, $allocations);
                 }
 
                 foreach ($quantities as $productId => $quantity) {
@@ -363,8 +368,7 @@ class SaleController extends Controller
             'products' => $products,
             'customers' => Customer::orderBy('name')->get(),
             'mainBranch' => $sale->sellerBranch ?: Branch::where('is_main', true)->first(),
-            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
-            'purchaseUnitCosts' => Product::purchaseUnitCostsInLatestCurrency($products->pluck('product_id')),
+            'inventoryCostLayers' => app(InventoryCosting::class)->availableForLocation($sale->branch_id ? 'branch' : 'warehouse', (int) ($sale->branch_id ?: $sale->warehouse_id), (int) $sale->sale_id),
             'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
         ]);
     }
@@ -382,8 +386,7 @@ class SaleController extends Controller
             'products' => $products,
             'customers' => Customer::orderBy('name')->get(),
             'mainBranch' => $mainBranch,
-            'purchaseUnitCostsUsd' => Product::purchaseUnitCostsUsd($products->pluck('product_id')),
-            'purchaseUnitCosts' => Product::purchaseUnitCostsInLatestCurrency($products->pluck('product_id')),
+            'inventoryCostLayers' => app(InventoryCosting::class)->availableForLocation($sale->branch_id ? 'branch' : 'warehouse', (int) ($sale->branch_id ?: $sale->warehouse_id), (int) $sale->sale_id),
             'paymentAccounts' => app(AccountPosting::class)->mainPaymentAccounts(),
             'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
         ]);
@@ -410,6 +413,7 @@ class SaleController extends Controller
             'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'product_id')->where(function ($query) use ($saleId) {
                 $query->where('status', 'active')->orWhereIn('product_id', DB::table('sale_items')->select('product_id')->where('sale_id', $saleId));
             })],
+            'items.*.cost_layer_id' => ['nullable', 'integer', Rule::exists('inventory_cost_layers', 'layer_id')],
             'items.*.quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,14})(?:\\.\\d{1,3})?$/', 'gt:0'],
             'items.*.unit_price' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\\d{0,13})(?:\\.\\d{1,4})?$/', 'gte:0'],
         ]);
@@ -448,6 +452,10 @@ class SaleController extends Controller
             $productIds = array_values(array_unique(array_merge(array_keys($oldQuantities), array_keys($newQuantities))));
             sort($productIds, SORT_NUMERIC);
             Product::whereIn('product_id', $productIds)->orderBy('product_id')->lockForUpdate()->get();
+            $inventoryCosting = app(InventoryCosting::class);
+            foreach ($oldItems as $oldItem) {
+                $inventoryCosting->restoreSaleItem($oldItem);
+            }
 
             $stockChanges = [];
             foreach ($productIds as $productId) {
@@ -469,16 +477,18 @@ class SaleController extends Controller
                 $productId = (int) $item['product_id'];
                 $quantity = $this->toScaledInteger($item['quantity'], 3);
                 $unitPrice = $this->toScaledInteger($item['unit_price'], 4);
-                $unitCostUsd = $this->weightedPurchaseCost($productId);
+                $cost = $inventoryCosting->consume($productId, $locationType, $locationId, $item['quantity'], ! empty($item['cost_layer_id']) ? (int) $item['cost_layer_id'] : null);
+                $unitCostUsd = $cost['unit_cost_usd'];
                 $lineTotal = $this->lineAmountMinor($quantity, $unitPrice);
-                $unitCostInSaleCurrency = $this->weightedPurchaseCostInCurrency($productId, $saleData['currency'], $exchangeRate);
-                $lineCost = $this->lineAmountMinor($quantity, $unitCostInSaleCurrency);
+                $rateDecimal = $saleData['currency'] === 'USD' ? '1' : bcdiv($exchangeRate, '1000000', 6);
+                $lineCost = $this->toScaledInteger(bcadd(bcmul($cost['cost_usd'], $rateDecimal, 4), '0.005', 2), 2);
                 $totalMinor = $this->bigAdd($totalMinor, $lineTotal);
                 $costMinor = $this->bigAdd($costMinor, $lineCost);
                 $itemsToCreate[] = [
                     'product_id' => $productId, 'quantity' => $item['quantity'], 'unit_price' => $item['unit_price'],
-                    'total_price' => $this->formatMinor($lineTotal), 'unit_cost_usd' => $this->formatScaled($unitCostUsd, 4),
+                    'total_price' => $this->formatMinor($lineTotal), 'unit_cost_usd' => $unitCostUsd,
                     'cost_amount' => $this->formatMinor($lineCost),
+                    'cost_allocations' => $cost['allocations'],
                 ];
             }
             $paid = $this->toScaledInteger($saleData['amount_paid'] ?? '0', 2);
@@ -501,7 +511,10 @@ class SaleController extends Controller
             ]);
             $sale->items()->delete();
             foreach ($itemsToCreate as $item) {
-                $sale->items()->create($item);
+                $allocations = $item['cost_allocations'];
+                unset($item['cost_allocations']);
+                $saleItem = $sale->items()->create($item);
+                $inventoryCosting->attachSaleItem($saleItem, $allocations);
             }
             $posting = app(AccountPosting::class);
             $newPaid = $this->toScaledInteger((string) $sale->amount_paid, 2);
@@ -551,6 +564,7 @@ class SaleController extends Controller
             foreach ($items as $item) {
                 $productId = (int) $item->product_id;
                 $restore[$productId] = $this->bigAdd($restore[$productId] ?? '0', $this->toScaledInteger($item->quantity, 3));
+                app(InventoryCosting::class)->restoreSaleItem($item);
             }
             foreach ($restore as $productId => $quantity) {
                 $stock = $this->stockAt($productId, $locationType, $locationId, true)
@@ -646,10 +660,15 @@ class SaleController extends Controller
 
                     $originalCost = $this->toScaledInteger((string) $saleItem->cost_amount, 2);
                     $remainingCost = $this->bigSubtract($originalCost, $this->toScaledInteger((string) $prior->returned_cost, 2));
-                    $lineCost = $this->bigCompare($quantity, $remainingQuantity) === 0
-                        ? $remainingCost
-                        : $this->divideRounded($this->bigMultiply($remainingCost, $quantity), $remainingQuantity);
-
+                    $inventoryCosting = app(InventoryCosting::class);
+                    if ($sale->sale_type === 'BRANCH') {
+                        $returnedCostUsd = $inventoryCosting->returnBranchSaleItem($saleItem, (int) $sale->stock_transfer_id, $this->formatScaled($quantity, 3));
+                    } else {
+                        $returnedCostUsd = $inventoryCosting->restoreSaleItem($saleItem, $this->formatScaled($quantity, 3));
+                    }
+                    $saleRate = $sale->currency === 'USD' ? '1' : (string) $sale->exchange_rate;
+                    $allocatedCost = $this->toScaledInteger(bcadd(bcmul($returnedCostUsd, $saleRate, 4), '0.005', 2), 2);
+                    $lineCost = $this->bigCompare($quantity, $remainingQuantity) === 0 ? $remainingCost : $allocatedCost;
                     $returnLines[] = [
                         'sale_item' => $saleItem,
                         'quantity' => $quantity,
@@ -775,9 +794,10 @@ class SaleController extends Controller
         $total = $this->lineAmountMinor($quantity, $unitPrice);
         $paid = $this->toScaledInteger($data['amount_paid'] ?? '0', 2);
         $exchangeRate = $data['currency'] === 'USD' ? '1000000' : $this->toScaledInteger($data['exchange_rate'], 6);
-        $unitCostUsd = $this->weightedPurchaseCost((int) $transfer->product_id);
-        $unitCostInSaleCurrency = $this->weightedPurchaseCostInCurrency((int) $transfer->product_id, $data['currency'], $exchangeRate);
-        $cost = $this->lineAmountMinor($quantity, $unitCostInSaleCurrency);
+        $transferCost = app(InventoryCosting::class)->transferSaleCost($transfer);
+        $unitCostUsd = $transferCost['unit_cost_usd'];
+        $rateDecimal = $data['currency'] === 'USD' ? '1' : bcdiv($exchangeRate, '1000000', 6);
+        $cost = $this->toScaledInteger(bcadd(bcmul($transferCost['cost_usd'], $rateDecimal, 4), '0.005', 2), 2);
 
         $sale = Sale::create([
             'sale_type' => 'BRANCH', 'customer_id' => null,
@@ -791,11 +811,12 @@ class SaleController extends Controller
             'profit_loss' => $this->formatSignedMinor($this->signedDifference($total, $cost)),
             'sale_date' => $transfer->date, 'request_token' => $transfer->request_token,
         ]);
-        $sale->items()->create([
+        $saleItem = $sale->items()->create([
             'product_id' => $transfer->product_id, 'quantity' => $transfer->quantity,
             'unit_price' => $data['unit_price'], 'total_price' => $this->formatMinor($total),
-            'unit_cost_usd' => $this->formatScaled($unitCostUsd, 4), 'cost_amount' => $this->formatMinor($cost),
+            'unit_cost_usd' => $unitCostUsd, 'cost_amount' => $this->formatMinor($cost),
         ]);
+        app(InventoryCosting::class)->attachSaleItem($saleItem, $transferCost['allocations']);
         return $sale;
     }
 
@@ -865,6 +886,7 @@ class SaleController extends Controller
             'amount_paid' => ['nullable', 'numeric', 'regex:/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/', 'gte:0'],
             'items' => ['required', 'array', 'min:1', 'max:100'],
             'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'product_id')->where('status', 'active')],
+            'items.*.cost_layer_id' => ['nullable', 'integer', Rule::exists('inventory_cost_layers', 'layer_id')],
             'items.*.quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,14})(?:\.\d{1,3})?$/', 'gt:0'],
             'items.*.unit_price' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,13})(?:\.\d{1,4})?$/', 'gte:0'],
         ], [
@@ -929,54 +951,6 @@ class SaleController extends Controller
             }
             throw $exception;
         }
-    }
-
-    /** Weighted average acquisition cost for a product, normalized to USD at purchase time. */
-    private function weightedPurchaseCost(int $productId): string
-    {
-        $weightedCost = '0';
-        $quantity = '0';
-        $receivedItems = PurchaseItem::query()->where('product_id', $productId)
-            ->whereHas('purchase', fn ($purchase) => $purchase->where('status', 'received'))
-            ->get(['quantity', 'unit_cost_usd']);
-
-        foreach ($receivedItems as $item) {
-            $itemQuantity = $this->toScaledInteger($item->quantity, 3);
-            $quantity = $this->bigAdd($quantity, $itemQuantity);
-            $weightedCost = $this->bigAdd($weightedCost,
-                $this->bigMultiply($itemQuantity, $this->toScaledInteger($item->unit_cost_usd, 4)));
-        }
-
-        return $quantity === '0' ? '0' : $this->divideRounded($weightedCost, $quantity);
-    }
-
-    /** Weighted acquisition cost in the sale currency, preserving native same-currency purchase prices. */
-    private function weightedPurchaseCostInCurrency(int $productId, string $currency, string $saleExchangeRate): string
-    {
-        $weightedCost = '0';
-        $quantity = '0';
-        $receivedItems = PurchaseItem::query()->where('product_id', $productId)
-            ->join('purchases', 'purchases.purchase_id', '=', 'purchase_items.purchase_id')
-            ->where('purchases.status', 'received')
-            ->get(['purchase_items.quantity', 'purchase_items.unit_cost', 'purchase_items.unit_cost_usd', 'purchases.currency']);
-
-        foreach ($receivedItems as $item) {
-            $itemQuantity = $this->toScaledInteger($item->quantity, 3);
-            $purchaseCurrency = $item->currency ?: 'USD';
-            if ($purchaseCurrency === $currency) {
-                $unitCost = $this->toScaledInteger($item->unit_cost, 4);
-            } elseif ($currency === 'USD') {
-                $unitCost = $this->toScaledInteger($item->unit_cost_usd, 4);
-            } else {
-                $unitCostUsd = $this->toScaledInteger($item->unit_cost_usd, 4);
-                $unitCost = $this->divideRounded($this->bigMultiply($unitCostUsd, $saleExchangeRate), '1000000');
-            }
-
-            $quantity = $this->bigAdd($quantity, $itemQuantity);
-            $weightedCost = $this->bigAdd($weightedCost, $this->bigMultiply($itemQuantity, $unitCost));
-        }
-
-        return $quantity === '0' ? '0' : $this->divideRounded($weightedCost, $quantity);
     }
 
     /** Recompute display totals from item prices and their captured purchase costs. */

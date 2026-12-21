@@ -71,14 +71,22 @@ class StockController extends Controller
         $period = DatePeriodFilter::apply($transferQuery, $request, 'date');
 
         $products = Product::orderBy('name')->get();
-        $purchaseUnitCostsUsd = Product::purchaseUnitCostsUsd($products->pluck('product_id'));
+        $inventoryCostLayers = app(\App\Services\InventoryCosting::class)->layersByProduct();
         $mainBranch = Branch::where('is_main', true)->first();
         $inventoryQuantities = DB::table('stocks')->select('product_id')
             ->selectRaw('COALESCE(SUM(CASE WHEN warehouse_id IS NOT NULL THEN quantity ELSE 0 END), 0) AS warehouse_quantity')
             ->selectRaw('COALESCE(SUM(CASE WHEN branch_id = ? THEN quantity ELSE 0 END), 0) AS main_branch_quantity', [$mainBranch?->branch_id ?? 0])
             ->groupBy('product_id')->get()->keyBy('product_id');
-        $inventoryProducts = $products->map(function (Product $product) use ($inventoryQuantities) {
+        $inventoryProducts = $products->map(function (Product $product) use ($inventoryQuantities, $inventoryCostLayers, $mainBranch) {
             $quantity = $inventoryQuantities->get($product->product_id);
+            $layers = $inventoryCostLayers[$product->product_id] ?? [];
+            $warehouseLayers = collect($layers)->filter(fn ($rows, $key) => str_starts_with($key, 'warehouse:'))->flatMap(fn ($rows) => $rows)
+                ->groupBy(fn ($layer) => number_format((float) $layer['unit_cost_usd'], 4, '.', ''))
+                ->map(function ($sameCost) {
+                    $quantity = '0.000';
+                    foreach ($sameCost as $layer) $quantity = bcadd($quantity, (string) $layer['quantity'], 3);
+                    return ['quantity' => $quantity, 'unit_cost_usd' => (string) $sameCost->first()['unit_cost_usd']];
+                })->values();
             return [
                 'product_id' => $product->product_id,
                 'name' => $product->name,
@@ -88,9 +96,13 @@ class StockController extends Controller
                 'description' => $product->description,
                 'sell_price' => (string) $product->sell_price,
                 'sell_currency' => $product->sell_currency,
-                'purchase_price_usd' => (string) ($purchaseUnitCostsUsd[$product->product_id] ?? ''),
+                'cost_layers' => [
+                    'warehouse' => $warehouseLayers,
+                    'main_branch' => $layers['branch:'.($mainBranch?->branch_id ?? 0)] ?? [],
+                ],
+                'location_cost_layers' => $layers,
                 'status' => $product->status,
-                'image' => $product->image ? asset('storage/'.$product->image) : null,
+                'image' => $product->image ? (str_starts_with($product->image, 'assets/img/products/') ? asset($product->image) : asset('storage/'.$product->image)) : null,
                 'created_at' => $product->created_at?->format('Y-m-d'),
                 'warehouse_quantity' => (string) ($quantity->warehouse_quantity ?? '0.000'),
                 'main_branch_quantity' => (string) ($quantity->main_branch_quantity ?? '0.000'),
@@ -100,7 +112,7 @@ class StockController extends Controller
             'transfers' => $transferQuery->paginate($perPage, ['*'], 'transfers_page')->withQueryString(),
             'perPage' => $perPage,
             'products' => $products,
-            'purchaseUnitCostsUsd' => $purchaseUnitCostsUsd,
+            'inventoryCostLayers' => $inventoryCostLayers,
             'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
             'warehouses' => Warehouse::orderBy('location')->get(),
             'branches' => Branch::orderBy('name')->get(),
@@ -171,6 +183,7 @@ class StockController extends Controller
                 'status' => 'completed',
                 'note' => $data['note'] ?? null,
             ]);
+            app(\App\Services\InventoryCosting::class)->move($transfer, ! empty($data['cost_layer_id']) ? (int) $data['cost_layer_id'] : null);
             if (($data['transfer_action'] ?? 'transfer') === 'branch_sale') {
                 $sale = app(\App\Http\Controllers\SaleController::class)->createBranchSaleFromTransfer($data, $transfer);
                 app(\App\Services\AccountPosting::class)->recordSale($sale, !empty($data['payment_account_id']) ? (int) $data['payment_account_id'] : null);
@@ -190,8 +203,10 @@ class StockController extends Controller
     public function UpdateTransfer(Request $request, int $transferId)
     {
         $data = $this->validatedTransferChanges($request);
+        $costLayerId = ! empty($data['cost_layer_id']) ? (int) $data['cost_layer_id'] : null;
+        unset($data['cost_layer_id']);
 
-        DB::transaction(function () use ($transferId, $data) {
+        DB::transaction(function () use ($transferId, $data, $costLayerId) {
             $transfer = StockTransfer::where('transfer_id', $transferId)->lockForUpdate()->firstOrFail();
             if ($transfer->sale()->exists()) {
                 throw ValidationException::withMessages(['transfer' => 'فروش ثبت‌شده از بخش فروش قابل اصلاح است؛ انتقال و فروش آن را جداگانه تغییر ندهید.']);
@@ -263,7 +278,9 @@ class StockController extends Controller
                 $stock->save();
             }
 
+            app(\App\Services\InventoryCosting::class)->reverseTransfer($transfer);
             $transfer->update($data);
+            app(\App\Services\InventoryCosting::class)->move($transfer, $costLayerId);
         });
 
         return redirect()->route('all.stocks')->with('success', 'اطلاعات انتقال و موجودی موقعیت‌ها به‌روز شد.');
@@ -285,6 +302,8 @@ class StockController extends Controller
                 app(\App\Services\AccountPosting::class)->reverseSaleTransactions($sale);
                 $sale->delete();
             }
+
+            app(\App\Services\InventoryCosting::class)->reverseTransfer($transfer);
 
             $this->lockProducts([(int) $transfer->product_id]);
             $source = $this->getStock((int) $transfer->product_id, $transfer->from_location_type, (int) $transfer->from_location_id, true);
@@ -349,6 +368,7 @@ class StockController extends Controller
             $stock->quantity = $this->formatScaled($next, 3);
             $stock->save();
         }
+        app(\App\Services\InventoryCosting::class)->receivePurchase($purchase);
     }
 
     /** Reverse a recorded purchase receipt once. Call inside the purchase database transaction. */
@@ -358,6 +378,7 @@ class StockController extends Controller
             throw ValidationException::withMessages(['warehouse_id' => 'گدام خرید ثبت نشده و برگشت موجودی ممکن نیست.']);
         }
         $purchase->loadMissing('items');
+        app(\App\Services\InventoryCosting::class)->reversePurchase($purchase);
         $quantities = $this->aggregateProductQuantities($purchase->items);
         $this->lockProducts(array_keys($quantities));
         $stocks = [];
@@ -382,6 +403,7 @@ class StockController extends Controller
             'transfer_action' => ['nullable', Rule::in(['transfer', 'branch_sale'])],
             'request_token' => ['required', 'uuid'],
             'product_id' => ['required', 'integer', Rule::exists('products', 'product_id')],
+            'cost_layer_id' => ['nullable', 'integer', Rule::exists('inventory_cost_layers', 'layer_id')],
             'from_location_type' => ['required', Rule::in(self::LOCATION_TYPES)],
             'from_location_id' => ['required', 'integer', 'min:1'],
             'to_location_type' => ['required', Rule::in(self::LOCATION_TYPES)],
@@ -441,6 +463,7 @@ class StockController extends Controller
     {
         $data = $request->validate([
             'product_id' => ['required', 'integer', Rule::exists('products', 'product_id')],
+            'cost_layer_id' => ['nullable', 'integer', Rule::exists('inventory_cost_layers', 'layer_id')],
             'from_location_type' => ['required', Rule::in(self::LOCATION_TYPES)],
             'from_location_id' => ['required', 'integer', 'min:1'],
             'to_location_type' => ['required', Rule::in(self::LOCATION_TYPES)],
