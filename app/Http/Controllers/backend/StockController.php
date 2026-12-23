@@ -156,6 +156,7 @@ class StockController extends Controller
             'items.*.quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,14})(?:\.\d{1,3})?$/', 'gt:0'],
             'items.*.cost_layer_id' => ['nullable', 'integer', Rule::exists('inventory_cost_layers', 'layer_id')],
         ]);
+        $items = array_values($items);
         $ids = array_map(fn ($item) => (int) $item['product_id'], $items);
         if (count(array_unique($ids)) !== count($ids)) {
             throw ValidationException::withMessages(['items' => 'یک محصول را فقط یک‌بار در فهرست انتخاب کنید.']);
@@ -240,6 +241,7 @@ class StockController extends Controller
             'items.*.quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,14})(?:\.\d{1,3})?$/', 'gt:0'],
             'items.*.cost_layer_id' => ['nullable', 'integer', Rule::exists('inventory_cost_layers', 'layer_id')],
         ]);
+        $items = array_values($items);
         $ids = array_map(fn ($item) => (int) $item['product_id'], $items);
         if (count(array_unique($ids)) !== count($ids)) {
             throw ValidationException::withMessages(['items' => 'یک محصول را فقط یک‌بار در فهرست انتخاب کنید.']);
