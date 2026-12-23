@@ -71,6 +71,9 @@ class StockController extends Controller
         $period = DatePeriodFilter::apply($transferQuery, $request, 'date');
 
         $products = Product::orderBy('name')->get();
+        $transferStockBalances = Stock::query()->get()->mapWithKeys(fn (Stock $stock) => [
+            $stock->product_id.':'.($stock->warehouse_id ? 'warehouse' : 'branch').':'.($stock->warehouse_id ?: $stock->branch_id) => (string) $stock->quantity,
+        ]);
         $inventoryCostLayers = app(\App\Services\InventoryCosting::class)->layersByProduct();
         $mainBranch = Branch::where('is_main', true)->first();
         $inventoryQuantities = DB::table('stocks')->select('product_id')
@@ -113,6 +116,7 @@ class StockController extends Controller
             'perPage' => $perPage,
             'products' => $products,
             'inventoryCostLayers' => $inventoryCostLayers,
+            'transferStockBalances' => $transferStockBalances,
             'usdToAfnRate' => app(ExchangeRateService::class)->saved()['rate'] ?? null,
             'warehouses' => Warehouse::orderBy('location')->get(),
             'branches' => Branch::orderBy('name')->get(),
@@ -138,53 +142,46 @@ class StockController extends Controller
 
     public function StoreTransfer(Request $request)
     {
+        $items = $request->input('items');
+        if (! is_array($items) || $items === []) {
+            $items = [[
+                'product_id' => $request->input('product_id'),
+                'quantity' => $request->input('quantity'),
+                'cost_layer_id' => $request->input('cost_layer_id'),
+            ]];
+        }
+        $request->validate([
+            'items' => ['sometimes', 'array', 'min:1'],
+            'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'product_id')],
+            'items.*.quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,14})(?:\.\d{1,3})?$/', 'gt:0'],
+            'items.*.cost_layer_id' => ['nullable', 'integer', Rule::exists('inventory_cost_layers', 'layer_id')],
+        ]);
+        $ids = array_map(fn ($item) => (int) $item['product_id'], $items);
+        if (count(array_unique($ids)) !== count($ids)) {
+            throw ValidationException::withMessages(['items' => 'یک محصول را فقط یک‌بار در فهرست انتخاب کنید.']);
+        }
+        if (($request->input('transfer_action') ?? 'transfer') === 'branch_sale' && count($items) > 1) {
+            throw ValidationException::withMessages(['items' => 'برای فروش شعبه‌ای، هر محصول را جداگانه ثبت کنید.']);
+        }
+        $request->merge(['product_id' => $items[0]['product_id'], 'quantity' => $items[0]['quantity'], 'cost_layer_id' => $items[0]['cost_layer_id'] ?? null]);
         $data = $this->validatedTransfer($request);
+        $data['items'] = $items;
         try {
             $duplicate = DB::transaction(function () use ($data) {
             if (StockTransfer::where('request_token', $data['request_token'])->exists()) {
                 return true;
             }
-            $this->lockProducts([(int) $data['product_id']]);
+            $this->lockProducts(array_map(fn ($item) => (int) $item['product_id'], $data['items']));
             if (StockTransfer::where('request_token', $data['request_token'])->exists()) {
                 return true;
             }
-            $from = $this->getStock((int) $data['product_id'], $data['from_location_type'], (int) $data['from_location_id'], true);
-            if (! $from) {
-                throw ValidationException::withMessages(['quantity' => 'در موقعیت مبدأ برای این محصول موجودی ثبت نشده است.']);
+            $transfer = null;
+            foreach ($data['items'] as $index => $item) {
+                $transfer = $this->createTransferItem($data, (int) $item['product_id'], (string) $item['quantity'], ! empty($item['cost_layer_id']) ? (int) $item['cost_layer_id'] : null, $index === 0 ? $data['request_token'] : (string) \Illuminate\Support\Str::uuid());
             }
-
-            $quantity = $this->toScaledInteger($data['quantity'], 3);
-            $fromQuantity = $this->toScaledInteger($from->quantity, 3);
-            if ($this->bigCompare($fromQuantity, $quantity) < 0) {
-                throw ValidationException::withMessages(['quantity' => 'موجودی مبدأ برای این انتقال کافی نیست.']);
-            }
-
-            $to = $this->getStock((int) $data['product_id'], $data['to_location_type'], (int) $data['to_location_id'], true);
-            if (! $to) {
-                $to = $this->createStock((int) $data['product_id'], $data['to_location_type'], (int) $data['to_location_id']);
-            }
-
-            $destinationQuantity = $this->bigAdd($this->toScaledInteger($to->quantity, 3), $quantity);
-            $this->assertQuantityFits($destinationQuantity);
-            $from->quantity = $this->formatScaled($this->bigSubtract($fromQuantity, $quantity), 3);
-            $to->quantity = $this->formatScaled($destinationQuantity, 3);
-            $from->save();
-            $to->save();
-
-            $transfer = StockTransfer::create([
-                'product_id' => $data['product_id'],
-                'from_location_type' => $data['from_location_type'],
-                'from_location_id' => $data['from_location_id'],
-                'to_location_type' => $data['to_location_type'],
-                'to_location_id' => $data['to_location_id'],
-                'quantity' => $data['quantity'],
-                'date' => $data['date'],
-                'request_token' => $data['request_token'],
-                'status' => 'completed',
-                'note' => $data['note'] ?? null,
-            ]);
-            app(\App\Services\InventoryCosting::class)->move($transfer, ! empty($data['cost_layer_id']) ? (int) $data['cost_layer_id'] : null);
             if (($data['transfer_action'] ?? 'transfer') === 'branch_sale') {
+                $data['product_id'] = (int) $data['items'][0]['product_id'];
+                $data['quantity'] = (string) $data['items'][0]['quantity'];
                 $sale = app(\App\Http\Controllers\SaleController::class)->createBranchSaleFromTransfer($data, $transfer);
                 app(\App\Services\AccountPosting::class)->recordSale($sale, !empty($data['payment_account_id']) ? (int) $data['payment_account_id'] : null);
             }
@@ -200,13 +197,60 @@ class StockController extends Controller
         return redirect()->route('all.stocks')->with('success', $duplicate ? 'این درخواست انتقال قبلاً ثبت شده بود.' : 'انتقال موجودی با موفقیت ثبت شد.');
     }
 
+    private function createTransferItem(array $data, int $productId, string $quantityText, ?int $costLayerId, string $requestToken): StockTransfer
+    {
+        $from = $this->getStock($productId, $data['from_location_type'], (int) $data['from_location_id'], true);
+        $quantity = $this->toScaledInteger($quantityText, 3);
+        if (! $from || $this->bigCompare($this->toScaledInteger($from->quantity ?? '0', 3), $quantity) < 0) {
+            throw ValidationException::withMessages(['items' => 'موجودی محصول «'.Product::where('product_id', $productId)->value('name').'» در موقعیت مبدأ کافی نیست.']);
+        }
+        $to = $this->getStock($productId, $data['to_location_type'], (int) $data['to_location_id'], true)
+            ?? $this->createStock($productId, $data['to_location_type'], (int) $data['to_location_id']);
+        $fromQuantity = $this->toScaledInteger($from->quantity, 3);
+        $destinationQuantity = $this->bigAdd($this->toScaledInteger($to->quantity, 3), $quantity);
+        $this->assertQuantityFits($destinationQuantity);
+        $from->quantity = $this->formatScaled($this->bigSubtract($fromQuantity, $quantity), 3);
+        $to->quantity = $this->formatScaled($destinationQuantity, 3);
+        $from->save();
+        $to->save();
+        $transfer = StockTransfer::create([
+            'product_id' => $productId,
+            'from_location_type' => $data['from_location_type'], 'from_location_id' => $data['from_location_id'],
+            'to_location_type' => $data['to_location_type'], 'to_location_id' => $data['to_location_id'],
+            'quantity' => $quantityText, 'date' => $data['date'], 'request_token' => $requestToken,
+            'status' => 'completed', 'note' => $data['note'] ?? null,
+        ]);
+        app(\App\Services\InventoryCosting::class)->move($transfer, $costLayerId);
+        return $transfer;
+    }
+
     public function UpdateTransfer(Request $request, int $transferId)
     {
+        $items = $request->input('items');
+        if (! is_array($items) || $items === []) {
+            $items = [[
+                'product_id' => $request->input('product_id'),
+                'quantity' => $request->input('quantity'),
+                'cost_layer_id' => $request->input('cost_layer_id'),
+            ]];
+        }
+        $request->validate([
+            'items' => ['sometimes', 'array', 'min:1'],
+            'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'product_id')],
+            'items.*.quantity' => ['required', 'numeric', 'regex:/^(?:0|[1-9]\d{0,14})(?:\.\d{1,3})?$/', 'gt:0'],
+            'items.*.cost_layer_id' => ['nullable', 'integer', Rule::exists('inventory_cost_layers', 'layer_id')],
+        ]);
+        $ids = array_map(fn ($item) => (int) $item['product_id'], $items);
+        if (count(array_unique($ids)) !== count($ids)) {
+            throw ValidationException::withMessages(['items' => 'یک محصول را فقط یک‌بار در فهرست انتخاب کنید.']);
+        }
+        $request->merge(['product_id' => $items[0]['product_id'], 'quantity' => $items[0]['quantity'], 'cost_layer_id' => $items[0]['cost_layer_id'] ?? null]);
         $data = $this->validatedTransferChanges($request);
+        $data['items'] = $items;
         $costLayerId = ! empty($data['cost_layer_id']) ? (int) $data['cost_layer_id'] : null;
         unset($data['cost_layer_id']);
 
-        DB::transaction(function () use ($transferId, $data, $costLayerId) {
+        DB::transaction(function () use ($transferId, $data, $costLayerId, $items, $ids) {
             $transfer = StockTransfer::where('transfer_id', $transferId)->lockForUpdate()->firstOrFail();
             if ($transfer->sale()->exists()) {
                 throw ValidationException::withMessages(['transfer' => 'فروش ثبت‌شده از بخش فروش قابل اصلاح است؛ انتقال و فروش آن را جداگانه تغییر ندهید.']);
@@ -215,7 +259,7 @@ class StockController extends Controller
                 throw ValidationException::withMessages(['transfer' => 'فقط انتقال تکمیل‌شده قابل ویرایش است.']);
             }
 
-            $productIds = [(int) $transfer->product_id, (int) $data['product_id']];
+            $productIds = array_merge([(int) $transfer->product_id], $ids);
             $this->lockProducts($productIds);
 
             $locations = [
@@ -279,8 +323,13 @@ class StockController extends Controller
             }
 
             app(\App\Services\InventoryCosting::class)->reverseTransfer($transfer);
-            $transfer->update($data);
+            $transferData = $data;
+            unset($transferData['items']);
+            $transfer->update($transferData);
             app(\App\Services\InventoryCosting::class)->move($transfer, $costLayerId);
+            foreach (array_slice($items, 1) as $item) {
+                $this->createTransferItem($data, (int) $item['product_id'], (string) $item['quantity'], ! empty($item['cost_layer_id']) ? (int) $item['cost_layer_id'] : null, (string) \Illuminate\Support\Str::uuid());
+            }
         });
 
         return redirect()->route('all.stocks')->with('success', 'اطلاعات انتقال و موجودی موقعیت‌ها به‌روز شد.');
