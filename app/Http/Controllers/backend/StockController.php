@@ -80,7 +80,11 @@ class StockController extends Controller
             ->selectRaw('COALESCE(SUM(CASE WHEN warehouse_id IS NOT NULL THEN quantity ELSE 0 END), 0) AS warehouse_quantity')
             ->selectRaw('COALESCE(SUM(CASE WHEN branch_id = ? THEN quantity ELSE 0 END), 0) AS main_branch_quantity', [$mainBranch?->branch_id ?? 0])
             ->groupBy('product_id')->get()->keyBy('product_id');
-        $inventoryProducts = $products->map(function (Product $product) use ($inventoryQuantities, $inventoryCostLayers, $mainBranch) {
+        $warehouseQuantities = DB::table('stocks')->whereNotNull('warehouse_id')
+            ->select('product_id', 'warehouse_id')->selectRaw('COALESCE(SUM(quantity), 0) AS quantity')
+            ->groupBy('product_id', 'warehouse_id')->get()
+            ->groupBy('product_id')->map(fn ($rows) => $rows->mapWithKeys(fn ($row) => [(string) $row->warehouse_id => (string) $row->quantity])->all());
+        $inventoryProducts = $products->map(function (Product $product) use ($inventoryQuantities, $warehouseQuantities, $inventoryCostLayers, $mainBranch) {
             $quantity = $inventoryQuantities->get($product->product_id);
             $layers = $inventoryCostLayers[$product->product_id] ?? [];
             $warehouseLayers = collect($layers)->filter(fn ($rows, $key) => str_starts_with($key, 'warehouse:'))->flatMap(fn ($rows) => $rows)
@@ -108,6 +112,7 @@ class StockController extends Controller
                 'image' => $product->image ? (str_starts_with($product->image, 'assets/img/products/') ? asset($product->image) : asset('storage/'.$product->image)) : null,
                 'created_at' => $product->created_at?->format('Y-m-d'),
                 'warehouse_quantity' => (string) ($quantity->warehouse_quantity ?? '0.000'),
+                'warehouse_quantities' => $warehouseQuantities->get($product->product_id, []),
                 'main_branch_quantity' => (string) ($quantity->main_branch_quantity ?? '0.000'),
             ];
         })->values();
