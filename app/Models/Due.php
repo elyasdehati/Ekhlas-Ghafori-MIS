@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Due extends Model
 {
@@ -15,4 +16,9 @@ class Due extends Model
         'loan_date' => 'date',
         'financially_posted' => 'boolean',
     ];
+
+    public function paymentAccount(): BelongsTo
+    {
+        return $this->belongsTo(Account::class, 'payment_account_id', 'account_id');
+    }
 }

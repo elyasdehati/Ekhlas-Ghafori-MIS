@@ -31,6 +31,7 @@ Route::get('/', function () {
 Route::middleware('auth')->group(function () {
 
     Route::get('/reports', [ReportController::class, 'index'])->middleware('module:reports')->name('reports.index');
+    Route::get('/reports/detailed', [ReportController::class, 'detailed'])->middleware('module:reports')->name('reports.detailed');
     Route::get('/backups', [BackupController::class, 'index'])->name('backups.index');
     Route::post('/backups', [BackupController::class, 'store'])->name('backups.store');
     Route::get('/backups/download/{filename}', [BackupController::class, 'download'])

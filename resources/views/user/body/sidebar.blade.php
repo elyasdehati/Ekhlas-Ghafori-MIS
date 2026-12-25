@@ -70,10 +70,17 @@
         <span class="nav-icon"><i class="bi bi-arrow-left-right"></i></span>
         <span class="nav-label">تراکنش‌های حساب</span>
       </a>@endif
-      @if(auth()->user()?->canAccessModule('reports'))<a class="nav-link" href="{{ route('reports.index') }}" data-nav="reports">
-        <span class="nav-icon"><i class="bi bi-bar-chart-line"></i></span>
-        <span class="nav-label">گزارشات</span>
-      </a>@endif
+      @if(auth()->user()?->canAccessModule('reports'))
+        <button class="nav-link report-nav-toggle {{ request()->routeIs('reports.*') ? 'active' : '' }}" type="button" data-bs-toggle="collapse" data-bs-target="#reportsSubmenu" aria-expanded="{{ request()->routeIs('reports.*') ? 'true' : 'false' }}" aria-controls="reportsSubmenu">
+          <span class="nav-icon"><i class="bi bi-bar-chart-line"></i></span>
+          <span class="nav-label">گزارشات</span>
+          <i class="bi bi-chevron-down nav-caret" aria-hidden="true"></i>
+        </button>
+        <div class="collapse report-submenu {{ request()->routeIs('reports.*') ? 'show' : '' }}" id="reportsSubmenu">
+          <a class="report-submenu-link {{ request()->routeIs('reports.index') ? 'active' : '' }}" href="{{ route('reports.index') }}"><i class="bi bi-bar-chart"></i><span>گزارشات عمومی</span></a>
+          <a class="report-submenu-link {{ request()->routeIs('reports.detailed') ? 'active' : '' }}" href="{{ route('reports.detailed') }}"><i class="bi bi-list-ul"></i><span>گزارش جزی</span></a>
+        </div>
+      @endif
 
       @if(auth()->user()?->canAccessModule('warehouses'))<a class="nav-link" href="{{ route('all.warehouses') }}" data-nav="warehouses">
         <span class="nav-icon"><i class="bi bi-building"></i></span>
