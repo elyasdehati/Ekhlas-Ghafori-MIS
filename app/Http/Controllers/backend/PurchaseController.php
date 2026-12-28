@@ -147,7 +147,7 @@ class PurchaseController extends Controller
 
     public function UpdatePurchase(Request $request, int $purchaseId)
     {
-        $data = $this->validatedData($request, allowMissingWarehouse: true);
+        $data = $this->validatedData($request, allowMissingWarehouse: true, requirePaymentAccount: false);
         DB::transaction(function () use ($purchaseId, $data) {
             $purchase = Purchase::with('items')->where('purchase_id', $purchaseId)->lockForUpdate()->firstOrFail();
             $previousStatus = $purchase->status;
@@ -157,7 +157,9 @@ class PurchaseController extends Controller
                 throw ValidationException::withMessages(['currency' => 'ارز خرید پس از ثبت مالی قابل تغییر نیست.']);
             }
             $newTotals = $this->calculateTotals($data);
-            $paid = $this->toScaledInteger($purchase->amount_paid, 2);
+            $oldPaid = (string) $purchase->amount_paid;
+            $newPaid = $data['amount_paid'] ?? '0.00';
+            $paid = $this->toScaledInteger($newPaid, 2);
             if ($this->bigCompare($paid, $this->toScaledInteger($newTotals['total_cost'], 2)) > 0) {
                 throw ValidationException::withMessages(['total_cost' => 'مبلغ نهایی نمی‌تواند از پرداخت‌های ثبت‌شده کمتر باشد.']);
             }
@@ -170,12 +172,10 @@ class PurchaseController extends Controller
                 throw ValidationException::withMessages(['status' => 'برای خریدهای دریافت‌شدهٔ قدیمی، ابتدا وضعیت را لغو کنید و سپس با گدام مقصد دوباره دریافت کنید.']);
             }
 
-            if ($previousStatus === 'received' && $purchase->stock_updated_at
-                && ! $this->sameInventoryLines($purchase, $data)) {
-                throw ValidationException::withMessages(['items' => 'پس از دریافت خرید، گدام، محصولات و تعدادها قابل تغییر نیستند. ابتدا خرید را لغو کنید.']);
-            }
-
-            if ($previousStatus === 'received' && $nextStatus === 'cancelled' && $purchase->stock_updated_at) {
+            // A received purchase can be edited in place: remove its old receipt first,
+            // then apply the edited lines below. StockCosting validates that the old
+            // receipt has not already been consumed or transferred.
+            if ($previousStatus === 'received' && $purchase->stock_updated_at) {
                 app(StockController::class)->reversePurchaseReceipt($purchase);
             }
 
@@ -190,25 +190,34 @@ class PurchaseController extends Controller
                 'shipping_cost' => $data['shipping_cost'] ?? '0',
                 'other_costs' => $data['other_costs'] ?? '0',
                 'total_cost' => $totals['total_cost'],
+                'amount_paid' => $newPaid,
                 'status' => $data['status'],
             ]);
             $purchase->items()->delete();
             $this->syncItems($purchase, $data);
 
+            if ($purchase->financially_posted && $oldPaid !== $newPaid) {
+                app(AccountPosting::class)->adjustPurchasePayments(
+                    $purchase, $oldPaid, $newPaid,
+                    isset($data['payment_account_id']) ? (int) $data['payment_account_id'] : null,
+                    $purchase->date->format('Y-m-d')
+                );
+            }
+
             if ($previousStatus !== 'cancelled' && $nextStatus === 'cancelled') {
                 if ($purchase->financially_posted) app(AccountPosting::class)->reversePurchasePayable($purchase, $oldTotal);
                 $purchase->financially_posted = false;
             } elseif ($previousStatus === 'cancelled' && $nextStatus !== 'cancelled') {
-                app(AccountPosting::class)->recordPurchase($purchase, null);
+                app(AccountPosting::class)->recordPurchase($purchase, isset($data['payment_account_id']) ? (int) $data['payment_account_id'] : null);
             } elseif ($nextStatus !== 'cancelled') {
                 if ($purchase->financially_posted) {
                     app(AccountPosting::class)->adjustPurchasePayable($purchase, $oldTotal, (string) $purchase->total_cost, $purchase->date);
                 } else {
-                    app(AccountPosting::class)->recordPurchase($purchase, null);
+                    app(AccountPosting::class)->recordPurchase($purchase, isset($data['payment_account_id']) ? (int) $data['payment_account_id'] : null);
                 }
             }
 
-            if ($nextStatus === 'received' && $previousStatus !== 'received') {
+            if ($nextStatus === 'received') {
                 app(StockController::class)->applyPurchaseReceipt($purchase->load('items'));
                 $purchase->stock_updated_at = now();
                 $purchase->save();
@@ -270,7 +279,7 @@ class PurchaseController extends Controller
         return redirect()->route('purchases.show', $purchaseId)->with('success', 'پرداخت خرید ثبت شد.');
     }
 
-    private function validatedData(Request $request, bool $allowMissingWarehouse = false): array
+    private function validatedData(Request $request, bool $allowMissingWarehouse = false, bool $requirePaymentAccount = true): array
     {
         $warehouseRules = $allowMissingWarehouse && $request->input('status') === 'cancelled'
             ? ['nullable', 'integer', Rule::exists('warehouses', 'warehouse_id')]
@@ -310,7 +319,7 @@ class PurchaseController extends Controller
         if ($data['status'] === 'cancelled' && $this->toScaledInteger($data['amount_paid'], 2) !== '0') {
             throw ValidationException::withMessages(['amount_paid' => 'برای خرید لغوشده پرداخت ثبت نمی‌شود.']);
         }
-        if ($this->toScaledInteger($data['amount_paid'], 2) !== '0'
+        if ($requirePaymentAccount && $this->toScaledInteger($data['amount_paid'], 2) !== '0'
             && ! app(AccountPosting::class)->validMainPaymentAccount($data['payment_account_id'] ?? null)) {
             throw ValidationException::withMessages(['payment_account_id' => 'برای پرداخت، حساب فعال نقد یا بانک فروشگاه اصلی را انتخاب کنید.']);
         }

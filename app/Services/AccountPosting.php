@@ -175,6 +175,48 @@ class AccountPosting
         $this->adjustControlBalance('payables', $oldTotal, $newTotal, $purchase->currency ?: 'USD', 'purchase_edit_adjustment', $purchase->purchase_id, $date, 'تعدیل خرید #'.$purchase->purchase_id);
     }
 
+    /** Adjust a purchase's cumulative paid amount, preserving the accounts used for each payment. */
+    public function adjustPurchasePayments(Purchase $purchase, string $oldPaid, string $newPaid, ?int $paymentAccountId, string $date): void
+    {
+        $currency = $purchase->currency ?: 'USD';
+        $comparison = DB::selectOne('SELECT CAST(? AS DECIMAL(18,2)) >= CAST(? AS DECIMAL(18,2)) AS is_increase', [$newPaid, $oldPaid])->is_increase;
+        $difference = DB::selectOne('SELECT ABS(CAST(? AS DECIMAL(18,2)) - CAST(? AS DECIMAL(18,2))) AS amount', [$newPaid, $oldPaid])->amount;
+        if ((string) $difference === '0.00' || (string) $difference === '0') return;
+
+        if ($comparison) {
+            $this->payPurchase($purchase, $paymentAccountId, (string) $difference, $date);
+            return;
+        }
+
+        $remainingMinor = $this->amountToMinorUnits((string) $difference);
+        $receipts = DB::table('account_transactions')
+            ->where('source_id', $purchase->purchase_id)
+            ->where('currency', $currency)
+            ->whereIn('source_type', ['purchase_payment_cash', 'purchase_payment_cash_reversal'])
+            ->select('account_id')
+            ->selectRaw("SUM(CASE WHEN source_type = 'purchase_payment_cash' AND direction = 'out' THEN amount WHEN source_type = 'purchase_payment_cash_reversal' AND direction = 'in' THEN -amount ELSE 0 END) AS refundable_amount")
+            ->selectRaw("MAX(CASE WHEN source_type = 'purchase_payment_cash' THEN transaction_id ELSE 0 END) AS last_payment_id")
+            ->groupBy('account_id')
+            ->havingRaw("SUM(CASE WHEN source_type = 'purchase_payment_cash' AND direction = 'out' THEN amount WHEN source_type = 'purchase_payment_cash_reversal' AND direction = 'in' THEN -amount ELSE 0 END) > 0")
+            ->orderByDesc('last_payment_id')->get();
+
+        foreach ($receipts as $receipt) {
+            if ($remainingMinor <= 0) break;
+            $availableMinor = $this->amountToMinorUnits((string) $receipt->refundable_amount);
+            $refundMinor = min($remainingMinor, $availableMinor);
+            $account = Account::query()->find($receipt->account_id);
+            if (! $account) continue;
+            $this->post($account, 'in', 'adjustment', $this->minorUnitsToAmount($refundMinor), $currency,
+                'purchase_payment_cash_reversal', $purchase->purchase_id, $date, 'اصلاح پرداخت خرید #'.$purchase->purchase_id);
+            $remainingMinor -= $refundMinor;
+        }
+        if ($remainingMinor > 0) {
+            throw ValidationException::withMessages(['amount_paid' => 'پرداخت‌های قبلی این خرید در حساب‌ها پیدا نشد؛ مبلغ پرداخت‌شده تغییر نکرد.']);
+        }
+        $this->post($this->controlAccount('payables'), 'in', 'adjustment', (string) $difference, $currency,
+            'purchase_payment_payable_reversal', $purchase->purchase_id, $date, 'برگشت پرداخت بدهی خرید #'.$purchase->purchase_id);
+    }
+
     public function reversePurchasePayable(Purchase $purchase, ?string $amount = null): void
     {
         $this->post($this->controlAccount('payables'), 'out', 'adjustment', $amount ?? (string) $purchase->total_cost, $purchase->currency ?: 'USD', 'purchase_reversal', $purchase->purchase_id, now(), 'برگشت بدهی خرید #'.$purchase->purchase_id);
@@ -189,6 +231,8 @@ class AccountPosting
                 'purchase_payable',
                 'purchase_payment_cash',
                 'purchase_payment_payable',
+                'purchase_payment_cash_reversal',
+                'purchase_payment_payable_reversal',
                 'purchase_reversal',
                 'purchase_edit_adjustment',
             ])
