@@ -20,8 +20,8 @@
   </div>
 
   <section class="panel"><div class="panel-head"><div><h3>نسخه‌های پشتیبان</h3><p>{{ number_format($backups->count()) }} فایل ذخیره‌شده</p></div></div>
-    <div class="table-responsive"><table class="table table-modern backup-table mb-0"><thead><tr><th>نام فایل</th><th>تاریخ ساخت</th><th>حجم</th><th>دانلود</th></tr></thead><tbody>
-      @forelse($backups as $backup)<tr><td dir="ltr"><code>{{ $backup['filename'] }}</code></td><td>{{ \Illuminate\Support\Carbon::createFromTimestamp($backup['created_at'])->format('Y/m/d H:i:s') }}</td><td>{{ number_format($backup['size'] / 1024, 1) }} KB</td><td><a class="btn btn-sm btn-soft" href="{{ route('backups.download', $backup['filename']) }}"><i class="bi bi-download me-1"></i> دانلود</a></td></tr>@empty<tr><td colspan="4" class="text-muted py-5">هنوز نسخهٔ پشتیبانی ساخته نشده است.</td></tr>@endforelse
+    <div class="table-responsive"><table class="table table-modern backup-table mb-0"><thead><tr><th>نام فایل</th><th>تاریخ ساخت</th><th>حجم</th><th>عملیات</th></tr></thead><tbody>
+      @forelse($backups as $backup)<tr><td dir="ltr"><code>{{ $backup['filename'] }}</code></td><td>{{ \Illuminate\Support\Carbon::createFromTimestamp($backup['created_at'])->format('Y/m/d H:i:s') }}</td><td>{{ number_format($backup['size'] / 1024, 1) }} KB</td><td class="d-flex justify-content-center gap-2"><a class="btn btn-sm btn-soft" href="{{ route('backups.download', $backup['filename']) }}"><i class="bi bi-download me-1"></i> دانلود</a><form method="POST" action="{{ route('backups.destroy', $backup['filename']) }}" onsubmit="return confirm('این فایل پشتیبان برای همیشه حذف شود؟')">@csrf @method('DELETE')<button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash3 me-1"></i> حذف</button></form></td></tr>@empty<tr><td colspan="4" class="text-muted py-5">هنوز نسخهٔ پشتیبانی ساخته نشده است.</td></tr>@endforelse
     </tbody></table></div>
   </section>
 </main>

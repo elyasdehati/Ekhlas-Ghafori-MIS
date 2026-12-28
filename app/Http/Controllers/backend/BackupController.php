@@ -149,6 +149,21 @@ class BackupController extends Controller
         ]);
     }
 
+    public function destroy(Request $request, string $filename): RedirectResponse
+    {
+        $this->authorizeAdmin($request);
+        abort_unless(preg_match(self::FILE_PATTERN, $filename), 404);
+        $path = self::DIRECTORY.'/'.$filename;
+        $disk = Storage::disk('local');
+        abort_unless($disk->exists($path), 404);
+
+        if (! $disk->delete($path)) {
+            return redirect()->route('backups.index')->with('error', 'حذف فایل پشتیبان انجام نشد.');
+        }
+
+        return redirect()->route('backups.index')->with('success', 'فایل پشتیبان حذف شد.');
+    }
+
     private function authorizeAdmin(Request $request): void
     {
         abort_unless($request->user()?->is_admin, 403);

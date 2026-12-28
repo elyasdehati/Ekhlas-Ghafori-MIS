@@ -34,15 +34,12 @@ class ReportController extends Controller
 
         $sales = Sale::query()->with(['customer', 'buyerBranch'])
             ->whereBetween('sale_date', [$from, $to])->orderByDesc('sale_date')->orderByDesc('sale_id')->get();
-        $dues = Due::query()->with('paymentAccount')->where('due_type', 'OTHER')
-            ->whereBetween('loan_date', [$fromDate, $toDate])->orderByDesc('loan_date')->orderByDesc('id')->get();
         $expenses = Expense::query()->with('account')->whereBetween('expense_date', [$fromDate, $toDate])
             ->orderByDesc('expense_date')->orderByDesc('id')->get();
 
         $summary = [];
         foreach (['USD', 'AFN'] as $currency) {
             $currencySales = $sales->where('currency', $currency);
-            $currencyDues = $dues->where('currency', $currency);
             $currencyExpenses = $expenses->where('currency', $currency);
             $salesTotal = $currencySales->sum(fn (Sale $sale) => (float) $sale->total_amount);
             $salesCost = $currencySales->sum(fn (Sale $sale) => (float) $sale->total_cost);
@@ -53,14 +50,12 @@ class ReportController extends Controller
                 'sales_paid' => number_format($currencySales->sum(fn (Sale $sale) => (float) $sale->amount_paid), 2, '.', ''),
                 'sales_due' => number_format($currencySales->sum(fn (Sale $sale) => (float) $sale->due_amount), 2, '.', ''),
                 'gross_profit' => number_format($salesTotal - $salesCost, 2, '.', ''),
-                'loan_total' => number_format($currencyDues->sum(fn (Due $due) => (float) $due->amount), 2, '.', ''),
                 'expense_total' => number_format($expenseTotal, 2, '.', ''),
-                'income' => number_format($currencySales->sum(fn (Sale $sale) => (float) $sale->amount_paid) - $expenseTotal, 2, '.', ''),
             ];
         }
 
         return view('user.backend.report.detailed', compact(
-            'period', 'fromDate', 'toDate', 'sales', 'dues', 'expenses', 'summary'
+            'period', 'fromDate', 'toDate', 'sales', 'expenses', 'summary'
         ));
     }
 

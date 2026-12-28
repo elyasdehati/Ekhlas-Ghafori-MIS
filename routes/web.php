@@ -34,6 +34,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/reports/detailed', [ReportController::class, 'detailed'])->middleware('module:reports')->name('reports.detailed');
     Route::get('/backups', [BackupController::class, 'index'])->name('backups.index');
     Route::post('/backups', [BackupController::class, 'store'])->name('backups.store');
+    Route::delete('/backups/{filename}', [BackupController::class, 'destroy'])
+        ->where('filename', 'db_backup_[A-Za-z0-9_-]+\.sql\.gz')->name('backups.destroy');
     Route::get('/backups/download/{filename}', [BackupController::class, 'download'])
         ->where('filename', 'db_backup_[A-Za-z0-9_-]+\.sql\.gz')->name('backups.download');
 
