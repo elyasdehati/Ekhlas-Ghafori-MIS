@@ -167,10 +167,31 @@ class ReportController extends Controller
             ->whereBetween('transaction_date', [$from, $to])
             ->selectRaw("currency, COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END),0) AS amount")
             ->groupBy('currency')->get()->keyBy('currency');
+        $otherDueBalance = Due::query()->where('due_type', 'OTHER')
+            ->selectRaw('currency, COALESCE(SUM(due_amount),0) AS amount')
+            ->groupBy('currency')->get()->keyBy('currency');
         $soldProductCost = DB::table('sale_items')->join('sales', 'sales.sale_id', '=', 'sale_items.sale_id')
             ->whereIn('sales.sale_type', ['CUSTOMER', 'BRANCH'])->whereBetween('sales.sale_date', [$from, $to])
             ->selectRaw('sales.currency, COALESCE(SUM(sale_items.cost_amount),0) AS amount')
             ->groupBy('sales.currency')->get()->keyBy('currency');
+        $customerSoldProductCost = DB::table('sale_items')->join('sales', 'sales.sale_id', '=', 'sale_items.sale_id')
+            ->where('sales.sale_type', 'CUSTOMER')->whereBetween('sales.sale_date', [$from, $to])
+            ->selectRaw('sales.currency, COALESCE(SUM(sale_items.cost_amount),0) AS amount')
+            ->groupBy('sales.currency')->get()->keyBy('currency');
+        $customerReturnedProductCost = DB::table('sale_return_items')->join('sale_returns', 'sale_returns.return_id', '=', 'sale_return_items.return_id')
+            ->join('sales', 'sales.sale_id', '=', 'sale_returns.sale_id')
+            ->where('sales.sale_type', 'CUSTOMER')->whereBetween('sale_returns.return_date', [$from, $to])
+            ->selectRaw('sale_returns.currency, COALESCE(SUM(sale_return_items.cost_amount),0) AS amount')
+            ->groupBy('sale_returns.currency')->get()->keyBy('currency');
+        $customerNetSoldProductCost = [];
+        foreach (['USD', 'AFN'] as $currency) {
+            $customerNetSoldProductCost[$currency] = [
+                'amount' => $this->decimalSubtract(
+                    (string) ($customerSoldProductCost->get($currency)->amount ?? '0.00'),
+                    (string) ($customerReturnedProductCost->get($currency)->amount ?? '0.00')
+                ),
+            ];
+        }
         $returnedProductCost = DB::table('sale_return_items')->join('sale_returns', 'sale_returns.return_id', '=', 'sale_return_items.return_id')
             ->join('sales', 'sales.sale_id', '=', 'sale_returns.sale_id')
             ->whereIn('sales.sale_type', ['CUSTOMER', 'BRANCH'])->whereBetween('sale_returns.return_date', [$from, $to])
@@ -246,7 +267,9 @@ class ReportController extends Controller
             'expenses' => $this->currencyRows($expenses), 'expensesPaid' => $this->currencyRows($expensesPaid),
             'salaryPaid' => $this->currencyRows($salaryPaid), 'purchaseDebtPaid' => $this->currencyRows($purchaseDebtPaid),
             'otherLoanFlow' => $this->currencyRows($otherLoanFlow),
+            'otherDueBalance' => $this->currencyRows($otherDueBalance),
             'soldProductCost' => $this->currencyRows($soldProductCost), 'returnedProductCost' => $this->currencyRows($returnedProductCost),
+            'customerNetSoldProductCost' => $customerNetSoldProductCost,
             'netProfit' => $netProfit,
             'salaryPending' => $salaryPending, 'branchBalances' => $branchBalances,
             'mainCapital' => $mainCapital, 'totalCapital' => $totalCapital,

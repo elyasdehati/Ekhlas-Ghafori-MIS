@@ -34,7 +34,7 @@ class SaleController extends Controller
             'payment' => ['nullable', Rule::in(['due', 'paid'])],
         ]);
         $search = trim((string) ($filters['search'] ?? ''));
-        $sales = Sale::query()->where('sale_type', 'CUSTOMER')->with(['customer', 'sellerBranch', 'sellerWarehouse'])
+        $sales = Sale::query()->where('sale_type', 'CUSTOMER')->whereDoesntHave('saleReturns')->with(['customer', 'sellerBranch', 'sellerWarehouse'])
             ->with(['items'])
             ->withCount('items')
             ->when($search !== '', fn ($query) => $query->where(fn ($q) => $q
